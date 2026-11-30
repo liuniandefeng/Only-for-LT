@@ -22,16 +22,16 @@ window.SITE_CONFIG = {
   /* ---------- ② TA 的名字和日期 ----------
      名字会显示成 “For 名字”；日期显示在名字下面。
      都可以留空 ""，留空时显示 “For you”。                        */
-  name: "唐艺",
-  date: "初见那天",
+  name: "李..emm就不称呼了",
+  date: "生日前夕",
 
   /* ---------- ③ 浏览器标签上的标题 ---------- */
-  pageTitle: "A Rose in Orbit — For You",
+ pageTitle: "A Rose in Orbit — 生日快乐，朋友",
 
   /* ---------- ④ 开场 ----------
      打开网页看到的第一句话，以及下面那行英文小字。              */
-  opening: "一次见面，\n一场心照不宣的心动。",
-  openingEnglish: "every particle changed its orbit.",
+ opening: "认识不久，\n却已经想认真祝你生日快乐。",
+ openingEnglish: "some people feel like old friends, right away.",
 
   /* ---------- ⑤ 照片（最多 6 张，最少 1 张） ----------
      · 把你们的照片放进 photos 文件夹
@@ -39,54 +39,55 @@ window.SITE_CONFIG = {
      · 照片可以是 .jpg / .jpeg / .png / .webp，文件名别用空格
      · 想少放几张，就把多余的那几行整行删掉（连同末尾逗号）      */
   photos: [
-    { file: "photos/01.webp", caption: "第一次见你，\n时间好像慢了一拍。" },
-    { file: "photos/02.webp", caption: "那一面之后，\n我的日常里开始有你。" },
-    { file: "photos/03.webp", caption: "还没一起走过的路，\n我想和你慢慢走。" },
-    { file: "photos/04.webp", caption: "一起去远方，\n新的风景里，最好看的还是你。" },
-    { file: "photos/05.webp", caption: "普通的日常，\n也是和你在一起的限定款。" },
-    { file: "photos/06.webp", caption: "以后的每一个季节，\n都想和你一起过。" },
+    { file: "photos/01.webp", caption: "认识你，\n是最近挺开心的一件事。" },
+    { file: "photos/02.webp", caption: "聊得来的朋友，\n不用认识很久。" },
+    { file: "photos/03.webp", caption: "以后有机会，\n一起吃顿饭、走段路。" },
+    { file: "photos/04.webp", caption: "emm下次再写，\n就不写了。" },
+    { file: "photos/05.webp", caption: "emm下次再写，\n就不写了。" },
+    { file: "photos/06.webp", caption: "emm下次再写，\n就不写了。" },
   ],
 
   /* ---------- ⑥ 穿越星际后，抵达星球时的那句话 ---------- */
-  journeyMessage: "穿过整个宇宙，\n还是想来到你身边。",
+ journeyMessage: "穿过整个宇宙，\n赶在你生日之前，把祝福送到。",
 
   /* ---------- ⑦ 庆祝页（只有生日/纪念日有） ----------
      celebrationTitle 是大标题，留空会自动显示
      Happy Birthday / Happy Anniversary。
      wishPrompt 是吹完蜡烛后，许愿卡上的提示语。
      showWishCard 改成 false 就不弹出许愿卡。                     */
-  celebrationTitle: "",
-  celebrationLine: "世界那么大，\n偏偏只见过你一面就记住了。",
-  wishPrompt: "",
+  celebrationTitle: "生日快乐",
+  celebrationLine: "认识不久，\n但祝福是真心的。",
+  wishPrompt: "许一个愿望，\n愿你想要的，都慢慢来到你身边。",
   showWishCard: true,
 
   /* ---------- ⑧ 情书 ----------
      paragraphs 里一行就是一段，想加段落就照格式多加一行。         */
   letter: {
-    salutation: "唐艺，",
-    paragraphs: [
-     "我们只见过一次。但那一次之后，我发现自己会不自觉地想起你。",
-    "很奇怪，明明还没那么熟，却好像已经认识了很久。也许这就是所谓的，对的人。",
-    "我想和你做的事情有很多。想和你再吃一顿饭，再走一段路，再聊一次天。",
-    "所以今天不写太多。只想告诉你：那一次见面，对我来说不是偶然，是一个开始。",
-    "生日快乐。下一次见面，希望能亲口对你说。",
-    ],
-    signature: "那个只见过你一次，却记住了的人",
-  },
+  salutation: "李..emm就不称呼了，",
+  paragraphs: [
+    "写这封信的时候想了一下，我们其实只见过一次。但有些话，还是想认真写下来，而不是随手发一句'生日快乐'。",
+    "很高兴认识你。不是客套话，是真的觉得，认识你是件挺好的事。",
+    "想和你做的事情其实挺多的：一起吃顿饭，一起走段路，一起把没聊完的话慢慢聊完。不着急，朋友这件事，慢慢来就好。",
+    "你的生日快到了。想赶在那天之前，认真说一句祝福。",
+    "新的一岁，愿你被温柔以待，想做的事都勇敢去做，累了就慢一点。",
+    "生日快乐，李...。",
+  ],
+  signature: "一个认识不久，但真心祝福你的朋友",
+},
 
   /* ---------- ⑨ 最后点亮星座 ----------
      finalTitleBefore：点亮前的标题；finalTitleAfter：点亮后的标题
      constellationName：星座的名字（英文更好看）
      ending：点亮后出现的最后一句话                               */
-  finalTitleBefore: "把散落的星光 连成我们的模样",
-  finalTitleAfter: "此后 一直为你亮着",
-  constellationName: "Evermore",
-  ending: "我们才见过一面，\n但我已经想好了下一次。",
-  endingWhisper: "to be continued, with you.",
+ finalTitleBefore: "把一次相识 连成一条轨道",
+finalTitleAfter: "此后 也算多了一个朋友",
+constellationName: "Hello, Friend",   // 或保留 "First Orbit"
+ending: "你的生日快到了。\n先说一句：生日快乐，很高兴认识你。",
+endingWhisper: "to a good friend, and a good year.",
 
   /* ---------- ⑩ 背景音乐 ----------
      把 mp3 放进 music 文件夹，在这里写文件名。
      不想要音乐就写 ""。
      自带的 default.mp3 是原创配乐，可以放心使用。               */
-  music: "music/只为你着迷-李秉成.mp3",
+  music: "music/下坠Falling-Corki.mp3",
 };
