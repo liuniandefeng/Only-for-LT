@@ -43,5 +43,150 @@ Error generating stack: `+e.message+`
 </head>
 <body>
   <div id="root"></div>
+  <style>
+    #intro-video-overlay{position:fixed;inset:0;z-index:99999;background:#000;display:flex;align-items:center;justify-content:center;overflow:hidden;opacity:1;transition:opacity .8s ease}
+    #intro-video-overlay.hide{opacity:0;pointer-events:none}
+    #intro-video-overlay video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.85}
+    #intro-video-overlay .ivo-scrim{position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.35) 0%,rgba(0,0,0,.2) 45%,rgba(0,0,0,.7) 100%);z-index:1}
+    #intro-video-overlay .ivo-content{position:relative;z-index:2;text-align:center;padding:24px;color:#fff;max-width:90vw;cursor:pointer}
+    #intro-video-overlay .ivo-text{font-size:clamp(22px,5vw,40px);line-height:1.5;white-space:pre-line;font-weight:500;text-shadow:0 2px 18px rgba(0,0,0,.7);margin:0 0 10px;transition:opacity .5s ease,transform .5s ease}
+    #intro-video-overlay .ivo-en{font-size:clamp(12px,2.4vw,16px);opacity:.7;letter-spacing:.08em;margin:0 0 36px;transition:opacity .5s ease,transform .5s ease}
+    #intro-video-overlay .ivo-hint{font-size:clamp(13px,2.8vw,15px);opacity:.85;letter-spacing:.1em;animation:ivoPulse 1.8s ease-in-out infinite;transition:opacity .5s ease,transform .5s ease}
+    #intro-video-overlay .ivo-swapping{opacity:0;transform:translateY(8px)}
+    @keyframes ivoPulse{0%,100%{opacity:.35}50%{opacity:.9}}
+  </style>
+  <script>
+    (function(){
+      try{
+        var cfg = window.SITE_CONFIG && window.SITE_CONFIG.introVideo;
+        if(!cfg || cfg.enabled === false || !cfg.src){return;}
+        var ov = document.createElement('div');
+        ov.id = 'intro-video-overlay';
+        var video = document.createElement('video');
+        video.src = cfg.src;
+        video.autoplay = true;
+        video.muted = true;
+        video.loop = true;
+        video.playsInline = true;
+        video.preload = 'auto';
+        video.setAttribute('webkit-playsinline','true');
+        video.setAttribute('x5-playsinline','true');
+        video.onerror = function(){ov.remove();};
+        var scrim = document.createElement('div');
+        scrim.className = 'ivo-scrim';
+        var content = document.createElement('div');
+        content.className = 'ivo-content';
+        var t = document.createElement('h2');
+        t.className = 'ivo-text';
+        t.textContent = cfg.overlayText || '';
+        if(!cfg.overlayText){t.style.display='none';}
+        var e = document.createElement('p');
+        e.className = 'ivo-en';
+        e.textContent = cfg.overlayTextEnglish || '';
+        if(!cfg.overlayTextEnglish){e.style.display='none';}
+        var hint = document.createElement('p');
+        hint.className = 'ivo-hint';
+        hint.textContent = cfg.enterHint || '轻触屏幕 · 进入';
+        content.appendChild(t);
+        content.appendChild(e);
+        content.appendChild(hint);
+        ov.appendChild(video);
+        ov.appendChild(scrim);
+        ov.appendChild(content);
+        document.body.appendChild(ov);
+
+        /* ----- timeline 时间轴文案 ----- */
+        var timeline = null;
+        if(Array.isArray(cfg.timeline) && cfg.timeline.length){
+          timeline = cfg.timeline.slice().filter(function(x){return x && typeof x.time === 'number';});
+          timeline.sort(function(a,b){return a.time - b.time;});
+        }
+        var tlIndex = -1;  // 当前已应用到的 timeline 项索引
+        var swapping = false;
+
+        function applyText(item){
+          if(!item){return;}
+          if(item.overlayText !== undefined){
+            t.textContent = item.overlayText || '';
+            t.style.display = item.overlayText ? '' : 'none';
+          }
+          if(item.overlayTextEnglish !== undefined){
+            e.textContent = item.overlayTextEnglish || '';
+            e.style.display = item.overlayTextEnglish ? '' : 'none';
+          }
+          if(item.enterHint !== undefined){
+            hint.textContent = item.enterHint || '';
+          }
+        }
+
+        function swapTo(item){
+          if(swapping){return;}
+          swapping = true;
+          // 淡出
+          t.classList.add('ivo-swapping');
+          e.classList.add('ivo-swapping');
+          hint.classList.add('ivo-swapping');
+          setTimeout(function(){
+            applyText(item);
+            // 淡入
+            t.classList.remove('ivo-swapping');
+            e.classList.remove('ivo-swapping');
+            hint.classList.remove('ivo-swapping');
+            swapping = false;
+          }, 520);
+        }
+
+        function onTimeUpdate(){
+          if(!timeline){return;}
+          var ct = video.currentTime;
+          // 找到最后一个 time <= ct 的项（每次都重算，支持向后 seek 和循环）
+          var idx = -1;
+          for(var i = 0; i < timeline.length; i++){
+            if(timeline[i].time <= ct){idx = i;}else{break;}
+          }
+          if(idx !== tlIndex){
+            tlIndex = idx;
+            if(idx >= 0){
+              swapTo(timeline[idx]);
+            } else if(!swapping) {
+              // 回到 0 附近：恢复默认文案
+              t.classList.add('ivo-swapping');
+              e.classList.add('ivo-swapping');
+              hint.classList.add('ivo-swapping');
+              setTimeout(function(){
+                t.textContent = cfg.overlayText || '';
+                t.style.display = cfg.overlayText ? '' : 'none';
+                e.textContent = cfg.overlayTextEnglish || '';
+                e.style.display = cfg.overlayTextEnglish ? '' : 'none';
+                hint.textContent = cfg.enterHint || '轻触屏幕 · 进入';
+                t.classList.remove('ivo-swapping');
+                e.classList.remove('ivo-swapping');
+                hint.classList.remove('ivo-swapping');
+              }, 520);
+            }
+          }
+        }
+        video.addEventListener('timeupdate', onTimeUpdate);
+
+        var audio = cfg.music ? new Audio(cfg.music) : null;
+        var done = false;
+        function enter(){
+          if(done){return;}done = true;
+          video.removeEventListener('timeupdate', onTimeUpdate);
+          if(audio){try{audio.currentTime = cfg.musicStartAt || 0;audio.volume = 1;audio.play();}catch(err){}}
+          var spark = document.querySelector('.origin-spark');
+          if(spark){try{spark.click();}catch(err){}}
+          if(cfg.fadeOut !== false){
+            ov.classList.add('hide');
+            setTimeout(function(){ov.remove();},850);
+          }else{
+            ov.remove();
+          }
+        }
+        ov.addEventListener('click', enter);
+        ov.addEventListener('touchstart', function(ev){ev.preventDefault();enter();}, {passive:false});
+      }catch(err){}
+    })();
+  </script>
 </body>
 </html>

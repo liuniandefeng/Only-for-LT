@@ -90,4 +90,42 @@ endingWhisper: "to a good friend, and a good year.",
      不想要音乐就写 ""。
      自带的 default.mp3 是原创配乐，可以放心使用。               */
   music: "music/下坠Falling-Corki.mp3",
+
+  /* ---------- ⑪ 开场视频（可选） ----------
+     enabled:   true = 打开链接先播放视频；false = 跳过视频直接进主页
+     src:       视频文件路径（放在 deploy/videos 文件夹里）
+     overlayText / overlayTextEnglish:
+                视频上叠加的"默认文案"（0 秒时显示）；
+                留空 "" 就不显示。有 timeline 时会被 timeline 里的文案覆盖。
+     enterHint: 底部提示用户点进的文字
+     music:     视频阶段播放的音乐，留空 "" 表示视频静音
+                （进入主页后才会播放上面 ⑩ 的 music）；
+                填路径则在你点进视频的那一刻开始播放这段音乐
+     musicStartAt: 这段音乐从第几秒开始播放
+     fadeOut:   进入时是否淡出视频
+
+     timeline:  【新增】时间轴文案，视频播放到 time 秒就切换到对应文案
+                · time 必须升序排列（从小到大）
+                · 每一项里只写你想改的字段（overlayText / overlayTextEnglish / enterHint）
+                  没写的就沿用当前的值
+                · 不想用时间轴，把 timeline 改成 "" 或 [] 即可
+  */
+  introVideo: {
+    enabled: true,
+    src: "videos/intro.mp4",
+    overlayText: "在这片星空下，\n先祝你生日快乐。",
+    overlayTextEnglish: "some people feel like old friends, right away.",
+    enterHint: "轻触屏幕 · 接收这份祝福",
+    music: "music/我们就如何.mp3",
+    musicStartAt: 20,
+    fadeOut: true,
+
+    timeline: [
+      { time: 1.5, overlayText: "认识不久，\n却已经想认真祝你生日快乐。", overlayTextEnglish: "some people feel like old friends, right away." },
+      { time: 4,   overlayText: "很高兴认识你。", overlayTextEnglish: "really, truly glad we met." },
+      { time: 7,   overlayText: "穿过整个宇宙，\n赶在你生日之前，把祝福送到。", overlayTextEnglish: "traveled across the universe, just to be here on your day." },
+      { time: 10.5, overlayText: "新的一岁，\n愿你被温柔以待。", overlayTextEnglish: "may this new year treat you kindly." },
+      { time: 14.5, overlayText: "生日快乐，\n朋友。", overlayTextEnglish: "happy birthday, friend.", enterHint: "轻触屏幕 · 进入我们的宇宙" },
+    ],
+  },
 };
