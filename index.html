@@ -366,11 +366,10 @@ Error generating stack: `+e.message+`
         document.addEventListener('click',     unlockAudioFromGesture, {once:true});
 
         /* ---------- enter()：进入主场景 ----------
-           注意：enter 里不重启 audio！因为 audio 已经在上面某个时机响起来了。
-           如果 audio 到现在还没响（所有 trick 失败），enter() 里用手势兜底。 */
+           重要：这里要把 intro 阶段的 video + audio 全停掉，
+           主场景 spark.click() 会自己启动 config.music（下坠Falling-Corki）。 */
         var done = false;
         function enter(){
-          // 手势兜底 — 如果 audio 还没响（iOS 拒绝了所有自动路径）
           unlockAudioFromGesture();
 
           if(done){return;}done = true;
@@ -379,17 +378,17 @@ Error generating stack: `+e.message+`
           // 停掉视频
           try{video.pause();}catch(err){}
 
-          // 如果 audio 还没响，最后再硬试一次
-          if(audio && !audioStarted){
-            setTimeout(function(){tryStartIntroAudio('enter-final');}, 0);
+          // ========== 关键：停掉 intro 音乐，让主场景音乐接管 ==========
+          if(audio){
+            try{audio.pause();}catch(err){}
+            try{audio.currentTime = 0;}catch(err){}
+            try{audio.remove();}catch(err){}  // 从 DOM 移除（如果 append 过的话）
+            audioStarted = false;  // 重置，让主场景自己的 audio 来
           }
 
-          // 触发主场景（spark.click 会启动主场景自己的音乐 config.music）
-          // intro 音乐和主场景音乐可能会短暂重叠一下，让主场景接管
-          setTimeout(function(){
-            var spark = document.querySelector('.origin-spark');
-            if(spark){try{spark.click();}catch(err){}}
-          }, 200);
+          // 触发主场景 → spark.click() 会启动 config.music（下坠Falling-Corki）
+          var spark = document.querySelector('.origin-spark');
+          if(spark){try{spark.click();}catch(err){}}
 
           if(cfg.fadeOut !== false){
             ov.classList.add('hide');
