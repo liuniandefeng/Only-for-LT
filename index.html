@@ -248,10 +248,17 @@ Error generating stack: `+e.message+`
         }
         video.addEventListener('timeupdate', onTimeUpdate);
 
-        /* ========== 7. Audio 解锁 + enter ========== */
-        var audio = cfg.music ? new Audio(cfg.music) : null;
+        /* ========== 7. Audio：预加载 + 解锁 + enter ========== */
+        var musicSrc = cfg.music || '';
+        var audio = musicSrc ? new Audio() : null;
 
-        // iOS 音频解锁：用 silent buffer 在第一次交互时把 AudioContext 解锁
+        if(audio){
+          audio.preload = 'auto';
+          audio.src = musicSrc;
+          // 让浏览器预加载 metadata，后面 seek 才不会 NaN
+          try{audio.load();}catch(err){}
+        }
+
         var audioUnlocked = false;
         function unlockAudio(){
           if(audioUnlocked){return;}
@@ -268,16 +275,53 @@ Error generating stack: `+e.message+`
               src.stop(0);
             }
           } catch(err){}
-          // 同时把我们的 audio 也 play 再 pause 一下
+          // 预热 audio：play 一下再 pause，但**不碰 currentTime**
           if(audio){
-            audio.muted = false;
-            audio.volume = 0.01;
-            try{audio.play().then(function(){audio.pause();audio.currentTime = 0;audio.volume = 1;}).catch(function(){});}catch(err){}
+            try{
+              audio.muted = false;
+              var p = audio.play();
+              if(p && typeof p.then === 'function'){
+                p.then(function(){audio.pause();}).catch(function(){});
+              } else {
+                audio.pause();
+              }
+            } catch(err){}
           }
         }
         // 页面级第一次交互就解锁（覆盖用户直接点 overlay 的情况）
         document.addEventListener('touchstart', unlockAudio, {once:true, passive:true});
         document.addEventListener('click',     unlockAudio, {once:true});
+
+        // 安全 seek：等 metadata 来了再设 currentTime
+        function seekAndPlayAudio(startAt){
+          if(!audio){return;}
+          var doSeekAndPlay = function(){
+            try{
+              audio.muted = false;
+              audio.volume = 1;
+              // 安全 seek：确保 startAt 在 [0, duration] 里
+              var dur = isFinite(audio.duration) ? audio.duration : 9999;
+              var target = Math.max(0, Math.min(startAt || 0, dur - 1));
+              audio.currentTime = target;
+              var ap = audio.play();
+              if(ap && typeof ap.then === 'function'){
+                ap.catch(function(){
+                  // 最后的兜底：iOS 微信请 JSBridge 帮忙
+                  if(isWeChat && typeof WeixinJSBridge !== 'undefined'){
+                    try{WeixinJSBridge.invoke('getNetworkType', {}, function(){audio.play();});}catch(err){}
+                  }
+                });
+              }
+            } catch(err){}
+          };
+          if(!isFinite(audio.duration) && audio.readyState < 1){
+            audio.addEventListener('loadedmetadata', doSeekAndPlay, {once:true});
+            // 兜底：2s 后不管怎样都试一次
+            setTimeout(doSeekAndPlay, 2000);
+          } else {
+            doSeekAndPlay();
+          }
+        }
 
         var done = false;
         function enter(){
@@ -288,26 +332,17 @@ Error generating stack: `+e.message+`
           // 停掉视频（进入主场景后不需要了）
           try{video.pause();}catch(err){}
 
-          // 播放 intro 阶段的音乐
-          if(audio){
-            try{
-              audio.currentTime = cfg.musicStartAt || 0;
-              audio.volume = 1;
-              audio.muted = false;
-              var ap = audio.play();
-              if(ap && typeof ap.then === 'function'){
-                ap.catch(function(){
-                  // iOS 微信最后的兜底：用 JSBridge 请微信帮忙
-                  if(isWeChat && typeof WeixinJSBridge !== 'undefined'){
-                    try{WeixinJSBridge.invoke('getNetworkType', {}, function(){audio.play();});}catch(err2){}
-                  }
-                });
-              }
-            } catch(err3){}
-          }
+          // 先启动 intro 音乐（按 musicStartAt 从第几秒开始）
+          var startAt = cfg.musicStartAt || 0;
+          if(audio){seekAndPlayAudio(startAt);}
 
-          var spark = document.querySelector('.origin-spark');
-          if(spark){try{spark.click();}catch(err4){}}
+          // 再触发主场景（spark.click 会触发主场景自己的音乐逻辑，
+          // 我们这里不冲突：intro 音乐先响，主场景起来后由主场景接 config.music）
+          setTimeout(function(){
+            var spark = document.querySelector('.origin-spark');
+            if(spark){try{spark.click();}catch(err){}}
+          }, 100);
+
           if(cfg.fadeOut !== false){
             ov.classList.add('hide');
             setTimeout(function(){ov.remove();},850);
