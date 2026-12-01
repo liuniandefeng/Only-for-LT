@@ -58,54 +58,100 @@ Error generating stack: `+e.message+`
   <script>
     (function(){
       try{
+        /* ========== 1. 设备/UA 精准检测 ========== */
+        var UA = navigator.userAgent || '';
+        var isIOS    = /iPhone|iPad|iPod/i.test(UA);
+        var isAndroid= /Android/i.test(UA);
+        var isWeChat = /MicroMessenger/i.test(UA);
+        var isQQ     = /MQQBrowser/i.test(UA);
+
         var cfg = window.SITE_CONFIG && window.SITE_CONFIG.introVideo;
         if(!cfg || cfg.enabled === false || !cfg.src){return;}
+
         var ov = document.createElement('div');
         ov.id = 'intro-video-overlay';
+
+        /* ========== 2. video：属性分 UA 设置 ==========
+                        X5 专用属性只给 Android；iOS 加了反而会被 X5 接管成黑屏占位 */
         var video = document.createElement('video');
-        /* 所有属性同时用 setAttribute(HTML) + JS property 设一遍，
-           覆盖 iOS Safari / 微信 X5 / QQ浏览器 / 各类安卓 WebView 的差异 */
+
+        // 必须的 HTML attributes（布尔型用空字符串）
         video.setAttribute('autoplay','');
         video.setAttribute('muted','');
         video.setAttribute('loop','');
+        video.setAttribute('preload','auto');
         video.setAttribute('playsinline','');
         video.setAttribute('webkit-playsinline','');
-        video.setAttribute('x5-playsinline','');
-        video.setAttribute('x5-video-player-type','h5-page');
-        video.setAttribute('webkit-x5-playsinline','');
-        video.setAttribute('preload','auto');
-        video.setAttribute('object-fit','cover');
-        video.setAttribute('playsinline','');
-        // iOS <14 还需要 inline 属性
         try{video.setAttribute('inline','');}catch(err){}
+
+        // X5 专用 — 只给 Android 微信/QQ
+        if(isAndroid && (isWeChat || isQQ)){
+          video.setAttribute('x5-playsinline','');
+          video.setAttribute('x5-video-player-type','h5-page');
+          video.setAttribute('x5-video-player-fullscreen','false');
+        }
+
+        // JS property 也设一遍（某些 UA 只认 property）
         video.autoplay = true;
         video.muted = true;
         video.loop = true;
         video.playsInline = true;
         video.webkitPlaysInline = true;
         video.preload = 'auto';
-        video.setAttribute('src', cfg.src);
+
+        // src 必须最后设，再显式 load()
+        video.src = cfg.src;
+        try{video.setAttribute('src', cfg.src);}catch(err){}
         video.onerror = function(){ov.remove();};
 
-        /* 显式 play() + Promise 兜底：移动端即便设了 autoplay attribute
-           也可能被拦截，需要在资源就绪时主动 play() */
+        /* ========== 3. play() 多路触发 ========== */
         var videoPlaying = false;
-        function tryPlay(){
+
+        function tryPlay(tag){
           if(videoPlaying){return;}
+          if(!video.paused){videoPlaying = true;return;}
           var p = video.play();
           if(p && typeof p.then === 'function'){
             p.then(function(){videoPlaying = true;}).catch(function(){
-              // 仍被拦截 — 再等 canplay/click 重试
+              // play() 被拒绝 — 等下一个时机
             });
           } else {
             videoPlaying = !video.paused;
           }
         }
-        video.addEventListener('canplay', function(){tryPlay();}, {once:true});
-        video.addEventListener('loadedmetadata', function(){tryPlay();}, {once:true});
-        video.addEventListener('playing', function(){videoPlaying = true;});
-        // 兜底：1.5s 后再试一次，某些 UA ready 比较慢
-        setTimeout(tryPlay, 1500);
+
+        // 事件触发
+        video.addEventListener('playing',  function(){videoPlaying = true;});
+        video.addEventListener('canplay',  function(){tryPlay('canplay');}, {once:true});
+        video.addEventListener('loadedmetadata', function(){tryPlay('loadedmetadata');}, {once:true});
+        video.addEventListener('dataavailable',  function(){tryPlay('dataavailable');});
+
+        // 定时器兜底（不同 UA ready 速度不同）
+        setTimeout(function(){tryPlay('t800');}, 800);
+        setTimeout(function(){tryPlay('t2000');}, 2000);
+        setTimeout(function(){tryPlay('t3500');}, 3500);
+
+        /* ========== 4. iPhone 微信：等 WeixinJSBridge ========== */
+        if(isWeChat && isIOS){
+          function onBridgeReady(){
+            tryPlay('WeixinJSBridgeReady');
+            try{video.load();}catch(err){}
+            setTimeout(function(){tryPlay('bridge+300');}, 300);
+          }
+          // 方式 1：直接已有
+          if(typeof WeixinJSBridge !== 'undefined'){
+            onBridgeReady();
+          } else {
+            // 方式 2：事件监听
+            document.addEventListener('WeixinJSBridgeReady', onBridgeReady, false);
+            // 方式 3：iOS 微信还没起 bridge 的时候，先调 invoke 让它起来
+            try{
+              document.addEventListener('resume', function(){tryPlay('resume');}, false);
+            }catch(err){}
+          }
+        }
+
+        /* ========== 5. 构建 DOM + append 后再 load ========== */
         var scrim = document.createElement('div');
         scrim.className = 'ivo-scrim';
         var content = document.createElement('div');
@@ -129,13 +175,17 @@ Error generating stack: `+e.message+`
         ov.appendChild(content);
         document.body.appendChild(ov);
 
-        /* ----- timeline 时间轴文案 ----- */
+        // !! 关键：append 到 DOM 之后再显式 load + play
+        try{video.load();}catch(err){}
+        tryPlay('afterAppend');
+
+        /* ========== 6. timeline 时间轴文案（不变） ========== */
         var timeline = null;
         if(Array.isArray(cfg.timeline) && cfg.timeline.length){
           timeline = cfg.timeline.slice().filter(function(x){return x && typeof x.time === 'number';});
           timeline.sort(function(a,b){return a.time - b.time;});
         }
-        var tlIndex = -1;  // 当前已应用到的 timeline 项索引
+        var tlIndex = -1;
         var swapping = false;
 
         function applyText(item){
@@ -156,13 +206,11 @@ Error generating stack: `+e.message+`
         function swapTo(item){
           if(swapping){return;}
           swapping = true;
-          // 淡出
           t.classList.add('ivo-swapping');
           e.classList.add('ivo-swapping');
           hint.classList.add('ivo-swapping');
           setTimeout(function(){
             applyText(item);
-            // 淡入
             t.classList.remove('ivo-swapping');
             e.classList.remove('ivo-swapping');
             hint.classList.remove('ivo-swapping');
@@ -173,7 +221,6 @@ Error generating stack: `+e.message+`
         function onTimeUpdate(){
           if(!timeline){return;}
           var ct = video.currentTime;
-          // 找到最后一个 time <= ct 的项（每次都重算，支持向后 seek 和循环）
           var idx = -1;
           for(var i = 0; i < timeline.length; i++){
             if(timeline[i].time <= ct){idx = i;}else{break;}
@@ -183,7 +230,6 @@ Error generating stack: `+e.message+`
             if(idx >= 0){
               swapTo(timeline[idx]);
             } else if(!swapping) {
-              // 回到 0 附近：恢复默认文案
               t.classList.add('ivo-swapping');
               e.classList.add('ivo-swapping');
               hint.classList.add('ivo-swapping');
@@ -202,14 +248,66 @@ Error generating stack: `+e.message+`
         }
         video.addEventListener('timeupdate', onTimeUpdate);
 
+        /* ========== 7. Audio 解锁 + enter ========== */
         var audio = cfg.music ? new Audio(cfg.music) : null;
+
+        // iOS 音频解锁：用 silent buffer 在第一次交互时把 AudioContext 解锁
+        var audioUnlocked = false;
+        function unlockAudio(){
+          if(audioUnlocked){return;}
+          audioUnlocked = true;
+          try{
+            var AC = window.AudioContext || window.webkitAudioContext;
+            if(AC){
+              var ctx = new AC();
+              var buf = ctx.createBuffer(1, 22050, 22050);
+              var src = ctx.createBufferSource();
+              src.buffer = buf;
+              src.connect(ctx.destination);
+              src.start(0);
+              src.stop(0);
+            }
+          } catch(err){}
+          // 同时把我们的 audio 也 play 再 pause 一下
+          if(audio){
+            audio.muted = false;
+            audio.volume = 0.01;
+            try{audio.play().then(function(){audio.pause();audio.currentTime = 0;audio.volume = 1;}).catch(function(){});}catch(err){}
+          }
+        }
+        // 页面级第一次交互就解锁（覆盖用户直接点 overlay 的情况）
+        document.addEventListener('touchstart', unlockAudio, {once:true, passive:true});
+        document.addEventListener('click',     unlockAudio, {once:true});
+
         var done = false;
         function enter(){
+          unlockAudio();
           if(done){return;}done = true;
           video.removeEventListener('timeupdate', onTimeUpdate);
-          if(audio){try{audio.currentTime = cfg.musicStartAt || 0;audio.volume = 1;audio.play();}catch(err){}}
+
+          // 停掉视频（进入主场景后不需要了）
+          try{video.pause();}catch(err){}
+
+          // 播放 intro 阶段的音乐
+          if(audio){
+            try{
+              audio.currentTime = cfg.musicStartAt || 0;
+              audio.volume = 1;
+              audio.muted = false;
+              var ap = audio.play();
+              if(ap && typeof ap.then === 'function'){
+                ap.catch(function(){
+                  // iOS 微信最后的兜底：用 JSBridge 请微信帮忙
+                  if(isWeChat && typeof WeixinJSBridge !== 'undefined'){
+                    try{WeixinJSBridge.invoke('getNetworkType', {}, function(){audio.play();});}catch(err2){}
+                  }
+                });
+              }
+            } catch(err3){}
+          }
+
           var spark = document.querySelector('.origin-spark');
-          if(spark){try{spark.click();}catch(err){}}
+          if(spark){try{spark.click();}catch(err4){}}
           if(cfg.fadeOut !== false){
             ov.classList.add('hide');
             setTimeout(function(){ov.remove();},850);
