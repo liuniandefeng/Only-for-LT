@@ -63,15 +63,49 @@ Error generating stack: `+e.message+`
         var ov = document.createElement('div');
         ov.id = 'intro-video-overlay';
         var video = document.createElement('video');
-        video.src = cfg.src;
+        /* 所有属性同时用 setAttribute(HTML) + JS property 设一遍，
+           覆盖 iOS Safari / 微信 X5 / QQ浏览器 / 各类安卓 WebView 的差异 */
+        video.setAttribute('autoplay','');
+        video.setAttribute('muted','');
+        video.setAttribute('loop','');
+        video.setAttribute('playsinline','');
+        video.setAttribute('webkit-playsinline','');
+        video.setAttribute('x5-playsinline','');
+        video.setAttribute('x5-video-player-type','h5-page');
+        video.setAttribute('webkit-x5-playsinline','');
+        video.setAttribute('preload','auto');
+        video.setAttribute('object-fit','cover');
+        video.setAttribute('playsinline','');
+        // iOS <14 还需要 inline 属性
+        try{video.setAttribute('inline','');}catch(err){}
         video.autoplay = true;
         video.muted = true;
         video.loop = true;
         video.playsInline = true;
+        video.webkitPlaysInline = true;
         video.preload = 'auto';
-        video.setAttribute('webkit-playsinline','true');
-        video.setAttribute('x5-playsinline','true');
+        video.setAttribute('src', cfg.src);
         video.onerror = function(){ov.remove();};
+
+        /* 显式 play() + Promise 兜底：移动端即便设了 autoplay attribute
+           也可能被拦截，需要在资源就绪时主动 play() */
+        var videoPlaying = false;
+        function tryPlay(){
+          if(videoPlaying){return;}
+          var p = video.play();
+          if(p && typeof p.then === 'function'){
+            p.then(function(){videoPlaying = true;}).catch(function(){
+              // 仍被拦截 — 再等 canplay/click 重试
+            });
+          } else {
+            videoPlaying = !video.paused;
+          }
+        }
+        video.addEventListener('canplay', function(){tryPlay();}, {once:true});
+        video.addEventListener('loadedmetadata', function(){tryPlay();}, {once:true});
+        video.addEventListener('playing', function(){videoPlaying = true;});
+        // 兜底：1.5s 后再试一次，某些 UA ready 比较慢
+        setTimeout(tryPlay, 1500);
         var scrim = document.createElement('div');
         scrim.className = 'ivo-scrim';
         var content = document.createElement('div');
