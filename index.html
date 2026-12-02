@@ -248,105 +248,146 @@ Error generating stack: `+e.message+`
         }
         video.addEventListener('timeupdate', onTimeUpdate);
 
-        /* ========== 7. Audio：开场阶段自动响 + enter ==========
-           核心矛盾：iOS Safari / 微信 规定 — 带声音的 audio 无手势 play() 100% 被拒绝
-           但 muted video autoplay 成功后，当前媒体会话被 Safari 视为「已激活」，
-           有概率放行紧随其后的带声音 audio.play()。
-           这里堆了所有可行 trick，多路并行赌某一个 iOS 版本放行。
+        /* ========== 7. 开场音乐 + 进入主场景 ==========
+           两个原则：
+           1) 开场音乐用 <audio> + WeixinJSBridgeReady 抢自动播放（微信 iOS 唯一可靠的放行窗口）
+           2) 一旦点击进入，立刻彻底静音并销毁开场音乐，避免与主场景音乐重叠
         */
         var musicSrc = cfg.music || '';
         var introStartAt = cfg.musicStartAt || 0;
         var audio = null;
+        var audioStarted = false;    // 开场音乐是否已成功开始播放
+        var startingIntro = false;   // 防止多路触发重复调用 play()
+        var entered = false;         // 是否已点击进入主场景
+        var metadataHooked = false;  // loadedmetadata 监听只挂一次
+
         if(musicSrc){
-          audio = new Audio();
-          audio.preload = 'auto';
+          audio = document.createElement('audio');
+          audio.setAttribute('id','intro-bgm');
+          audio.setAttribute('loop','');
+          audio.setAttribute('preload','auto');
+          audio.setAttribute('playsinline','');
+          audio.setAttribute('webkit-playsinline','');
+          audio.src = musicSrc;
           audio.muted = false;
           audio.volume = 1;
-          audio.src = musicSrc;
-          // trick：塞进 DOM（hidden + autoplay 属性），某些 iOS 版本网开一面
+          audio.style.cssText = 'position:absolute;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;pointer-events:none;';
           try{
-            audio.setAttribute('autoplay','');
-            audio.setAttribute('playsinline','');
-            audio.setAttribute('webkit-playsinline','');
-            audio.style.cssText = 'position:absolute;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;pointer-events:none;';
             document.body.appendChild(audio);
             try{audio.load();}catch(err){}
           } catch(err){}
         }
 
-        var audioStarted = false;
-        function tryStartIntroAudio(tag){
-          if(audioStarted || !audio){return;}
-          // 安全 seek：metadata 还没到就等一下
-          var doStart = function(){
-            try{
-              var dur = isFinite(audio.duration) ? audio.duration : 9999;
-              var target = Math.max(0, Math.min(introStartAt, dur - 1));
+        // 定位到 musicStartAt（metadata 就绪时才有效）
+        function seekIntroAudio(){
+          if(!audio || entered){return;}
+          try{
+            if(isFinite(audio.duration) && audio.duration > 1){
+              var target = Math.max(0, Math.min(introStartAt, audio.duration - 1));
               audio.currentTime = target;
+            }
+          } catch(err){}
+        }
+
+        // 尝试播放开场音乐
+        function tryStartIntroAudio(why){
+          if(!audio || entered || audioStarted || startingIntro){return;}
+          startingIntro = true;
+
+          var doPlay = function(){
+            if(!audio || entered){startingIntro = false;return;}
+            seekIntroAudio();
+            audio.muted = false;
+            audio.volume = 1;
+            var p = audio.play();
+            if(p && typeof p.then === 'function'){
+              p.then(function(){
+                if(entered){ try{audio.pause();}catch(err){} startingIntro = false; return; }
+                audioStarted = true;
+                startingIntro = false;
+              }).catch(function(){
+                startingIntro = false; // 被拦截，等下一个时机
+              });
+            } else {
+              audioStarted = !audio.paused;
+              startingIntro = false;
+            }
+          };
+
+          if(audio.readyState >= 1){
+            doPlay();
+          } else {
+            // metadata 未就绪：先抢 play（微信放行窗口很短），就绪后再定位
+            try{
               audio.muted = false;
               audio.volume = 1;
-              var ap = audio.play();
-              if(ap && typeof ap.then === 'function'){
-                ap.then(function(){audioStarted = true;}).catch(function(){
-                  // 被 iOS 拒绝 — 等下一个时机
-                });
+              var p0 = audio.play();
+              if(p0 && typeof p0.then === 'function'){
+                p0.then(function(){
+                  if(entered){ startingIntro = false; return; }
+                  audioStarted = true;
+                  startingIntro = false;
+                  seekIntroAudio();
+                }).catch(function(){ startingIntro = false; });
               } else {
                 audioStarted = !audio.paused;
+                startingIntro = false;
               }
-            } catch(err){}
-          };
-          if(isFinite(audio.duration) && audio.readyState >= 1){
-            doStart();
-          } else {
-            audio.addEventListener('loadedmetadata', doStart, {once:true});
-            setTimeout(doStart, 2000); // 兜底
+            } catch(err){ startingIntro = false; }
+
+            if(!metadataHooked){
+              metadataHooked = true;
+              audio.addEventListener('loadedmetadata', function(){
+                if(entered){return;}
+                startingIntro = false;
+                if(!audioStarted){ tryStartIntroAudio('metadata-late'); }
+                else { seekIntroAudio(); }
+              }, {once:true});
+            }
           }
         }
 
-        /* 多路触发 audio.play() — 赌 iOS 放行 */
-        // 时机 A：video playing 事件（最关键！muted autoplay video 激活了媒体会话）
-        video.addEventListener('playing', function(){
-          if(audio){tryStartIntroAudio('video-playing');}
-        }, {once:true});
-
-        // 时机 B：video 第一次触发 timeupdate（说明 video 真在跑了）
+        /* ---- 多路触发 ---- */
+        video.addEventListener('playing', function(){ tryStartIntroAudio('video-playing'); }, {once:true});
         var firstTimeupdateFired = false;
         video.addEventListener('timeupdate', function(){
           if(firstTimeupdateFired){return;}
           firstTimeupdateFired = true;
-          if(audio){tryStartIntroAudio('timeupdate-1st');}
+          tryStartIntroAudio('timeupdate-1st');
         });
-
-        // 时机 C：audio 自己的 loadedmetadata
         if(audio){
-          audio.addEventListener('loadedmetadata', function(){
-            tryStartIntroAudio('audio-metadata');
-          }, {once:true});
+          audio.addEventListener('loadedmetadata', function(){ tryStartIntroAudio('audio-metadata'); }, {once:true});
+        }
+        setTimeout(function(){ tryStartIntroAudio('t300'); }, 300);
+        setTimeout(function(){ tryStartIntroAudio('t1000'); }, 1000);
+        setTimeout(function(){ tryStartIntroAudio('t2000'); }, 2000);
+        setTimeout(function(){ tryStartIntroAudio('t4000'); }, 4000);
+
+        /* ---- 微信（含 iOS）：WeixinJSBridgeReady 是可靠的自动播放窗口 ---- */
+        if(isWeChat){
+          function onWeixinBridgeReady(){
+            tryStartIntroAudio('weixin-bridge');
+            try{
+              if(typeof WeixinJSBridge !== 'undefined' && WeixinJSBridge.invoke){
+                WeixinJSBridge.invoke('getNetworkType', {}, function(){
+                  tryStartIntroAudio('weixin-invoke');
+                });
+              }
+            } catch(err){}
+          }
+          if(typeof WeixinJSBridge !== 'undefined'){
+            onWeixinBridgeReady();
+          } else {
+            document.addEventListener('WeixinJSBridgeReady', onWeixinBridgeReady, false);
+          }
         }
 
-        // 时机 D：定时器兜底（300ms / 1s / 2s / 4s 各试一次）
-        setTimeout(function(){tryStartIntroAudio('t300');}, 300);
-        setTimeout(function(){tryStartIntroAudio('t1000');}, 1000);
-        setTimeout(function(){tryStartIntroAudio('t2000');}, 2000);
-        setTimeout(function(){tryStartIntroAudio('t4000');}, 4000);
-
-        // 时机 E：iOS 微信 WeixinJSBridgeReady
-        if(isWeChat && isIOS){
-          function tryAudioOnBridge(){tryStartIntroAudio('bridge-ready');}
-          if(typeof WeixinJSBridge !== 'undefined'){tryAudioOnBridge();}
-          else{document.addEventListener('WeixinJSBridgeReady', tryAudioOnBridge, false);}
-        }
-
-        /* ---------- 兜底：第一次手势解锁 audio ----------
-           如果上面所有 trick 在用户的 iOS 版本上全部被拒绝，
-           用户第一次 touchstart/click 就解锁（这时 audio 从手势里拿授权）。
-           这种情况下音频不是「自动」响，而是用户触摸后立刻响。 */
+        /* ---- 兜底：第一次手势（自动播放全被拒绝时） ---- */
         var audioGestureUnlocked = false;
         function unlockAudioFromGesture(){
-          if(!audio || audioGestureUnlocked){return;}
+          if(audioGestureUnlocked){return;}
           audioGestureUnlocked = true;
           try{
-            // 1) silent AudioContext buffer（iOS 标准解锁手法）
             var AC = window.AudioContext || window.webkitAudioContext;
             if(AC){
               var ctx = new AC();
@@ -359,34 +400,34 @@ Error generating stack: `+e.message+`
               try{ctx.resume();}catch(err){}
             }
           } catch(err){}
-          // 2) 立即再次尝试 audio（这次在手势里，100% 成功）
-          tryStartIntroAudio('gesture-unlock');
+          if(!entered){ tryStartIntroAudio('gesture-unlock'); }
         }
         document.addEventListener('touchstart', unlockAudioFromGesture, {once:true, passive:true});
         document.addEventListener('click',     unlockAudioFromGesture, {once:true});
 
-        /* ---------- enter()：进入主场景 ----------
-           重要：这里要把 intro 阶段的 video + audio 全停掉，
-           主场景 spark.click() 会自己启动 config.music（下坠Falling-Corki）。 */
+        /* ---- enter()：进入主场景（必须彻底停掉开场音乐） ---- */
         var done = false;
         function enter(){
-          unlockAudioFromGesture();
+          if(done){return;}
+          done = true;
+          entered = true;   // 之后任何触发都不再启动开场音乐
 
-          if(done){return;}done = true;
           video.removeEventListener('timeupdate', onTimeUpdate);
-
-          // 停掉视频
           try{video.pause();}catch(err){}
 
-          // ========== 关键：停掉 intro 音乐，让主场景音乐接管 ==========
+          // 彻底停掉开场音乐：先静音再暂停，防止 play() promise 竞态导致“暂停后又响”
           if(audio){
+            try{audio.muted = true;}catch(err){}
+            try{audio.volume = 0;}catch(err){}
             try{audio.pause();}catch(err){}
             try{audio.currentTime = 0;}catch(err){}
-            try{audio.remove();}catch(err){}  // 从 DOM 移除（如果 append 过的话）
-            audioStarted = false;  // 重置，让主场景自己的 audio 来
+            try{ if(audio.parentNode){ audio.parentNode.removeChild(audio); } }catch(err){}
+            audio = null;
           }
+          audioStarted = false;
+          startingIntro = false;
 
-          // 触发主场景 → spark.click() 会启动 config.music（下坠Falling-Corki）
+          // 主场景自己播放 config.music（下坠Falling-Corki）
           var spark = document.querySelector('.origin-spark');
           if(spark){try{spark.click();}catch(err){}}
 
