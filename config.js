@@ -116,7 +116,7 @@ endingWhisper: "to a good friend, and a good year.",
     overlayText: "在这片星空下，\n先祝你生日快乐。",
     overlayTextEnglish: "some people feel like old friends, right away.",
     enterHint: "轻触屏幕 · 接收这份祝福",
-    music: "music/我们就如何.mp3",
+    music: "music/哼唱版.mp3",
     musicStartAt: 20,
     fadeOut: true,
 
@@ -127,5 +127,18 @@ endingWhisper: "to a good friend, and a good year.",
       { time: 10.5, overlayText: "新的一岁，\n愿你被温柔以待。", overlayTextEnglish: "may this new year treat you kindly." },
       { time: 14.5, overlayText: "生日快乐，\n朋友。", overlayTextEnglish: "happy birthday, friend.", enterHint: "轻触屏幕 · 进入我们的宇宙" },
     ],
+  },
+
+  // 开场视频之后的「四季轮换」星球场景（可单独配音乐、可显示/隐藏）
+  seasons: {
+    enabled: true,              // false = 跳过四季场景，直接进入主场景
+    duration: 26,               // 场景总时长（秒），播完自动进入主场景
+    cycle: 6.5,                 // 每个季节的时长（秒），春夏秋冬轮流
+    music: "music/default.mp3", // 四季场景单独的音乐，留空 "" 则不播放
+    musicStartAt: 0,            // 音乐从第几秒开始
+    labels: ["春", "夏", "秋", "冬"], // 场景上显示的季节名
+    showLabel: true,            // 是否显示季节名
+    showCats: true,             // 是否显示草地上的两只小猫
+    enterHint: "轻触屏幕 · 继续", // 底部提示文字
   },
 };
