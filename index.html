@@ -92,8 +92,6 @@ Error generating stack: `+e.message+`
     /* 四季轮换场景 */
     #seasons-scene{position:fixed;inset:0;z-index:99999;background:#04060c;overflow:hidden;opacity:0;transition:opacity .8s ease}
     #seasons-scene canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
-    #seasons-scene .ss-label{position:absolute;top:8%;left:0;right:0;text-align:center;color:rgba(255,255,255,.92);font-size:clamp(26px,6vw,48px);letter-spacing:.45em;text-indent:.45em;font-weight:300;text-shadow:0 0 26px rgba(170,200,255,.5);opacity:0;transition:opacity .9s ease;pointer-events:none}
-    #seasons-scene .ss-label.show{opacity:1}
     #seasons-scene .ss-hint{position:absolute;bottom:7%;left:0;right:0;text-align:center;color:rgba(255,255,255,.55);font-size:clamp(12px,2.6vw,14px);letter-spacing:.18em;animation:ssPulse 2.2s ease-in-out infinite;pointer-events:none}
     @keyframes ssPulse{0%,100%{opacity:.25}50%{opacity:.75}}
   </style>
@@ -156,22 +154,36 @@ Error generating stack: `+e.message+`
 
         /* ========== 3. play() 多路触发 ========== */
         var videoPlaying = false;
+        var posterHidden = false;
+
+        // 视频一旦真正开始走帧，立刻撤掉封面（poster 属性 + CSS backgroundImage），
+        // 避免移动端出现「封面显示了、但画面一直不动」的假象
+        function hidePoster(){
+          if(posterHidden){return;}
+          posterHidden = true;
+          try{ video.removeAttribute('poster'); }catch(err){}
+          try{ video.style.backgroundImage = ''; }catch(err){}
+          try{ video.style.background = ''; }catch(err){}
+        }
 
         function tryPlay(tag){
           if(videoPlaying){return;}
-          if(!video.paused){videoPlaying = true;return;}
+          if(!video.paused){videoPlaying = true; hidePoster(); return;}
           var p = video.play();
           if(p && typeof p.then === 'function'){
-            p.then(function(){videoPlaying = true;}).catch(function(){
+            p.then(function(){videoPlaying = true; hidePoster();}).catch(function(){
               // play() 被拒绝 — 等下一个时机
             });
           } else {
             videoPlaying = !video.paused;
+            if(videoPlaying){hidePoster();}
           }
         }
 
         // 事件触发
-        video.addEventListener('playing',  function(){videoPlaying = true;});
+        video.addEventListener('playing',  function(){videoPlaying = true; hidePoster();});
+        // timeupdate 比 playing 更可靠地表示「画面在走」，用它来撤封面
+        video.addEventListener('timeupdate', function(){ if(video.currentTime > 0){ hidePoster(); } });
         // 被意外暂停（浏览器策略 / DOM 变动）时自动恢复，直到用户点击进入
         video.addEventListener('pause', function(){
           videoPlaying = false;
@@ -180,7 +192,8 @@ Error generating stack: `+e.message+`
             if(video.paused && !done){ tryPlay('resume-after-pause'); }
           }, 350);
         });
-        video.addEventListener('canplay',  function(){tryPlay('canplay');}, {once:true});
+        video.addEventListener('canplay',        function(){tryPlay('canplay');}, {once:true});
+        video.addEventListener('canplaythrough', function(){tryPlay('canplaythrough');}, {once:true});
         video.addEventListener('loadedmetadata', function(){tryPlay('loadedmetadata');}, {once:true});
         video.addEventListener('dataavailable',  function(){tryPlay('dataavailable');});
 
@@ -188,6 +201,14 @@ Error generating stack: `+e.message+`
         setTimeout(function(){tryPlay('t800');}, 800);
         setTimeout(function(){tryPlay('t2000');}, 2000);
         setTimeout(function(){tryPlay('t3500');}, 3500);
+        // 看门狗：6s 后若数据已就绪却仍未播，强制 reload 一次再 play（兜底极端 UA）
+        setTimeout(function(){
+          if(done || videoPlaying){return;}
+          if(video.readyState >= 3 && video.paused){
+            try{ video.load(); }catch(err){}
+            setTimeout(function(){ tryPlay('watchdog'); }, 200);
+          }
+        }, 6000);
 
         /* ========== 4. iPhone 微信：等 WeixinJSBridge ========== */
         if(isWeChat && isIOS){
@@ -327,16 +348,20 @@ Error generating stack: `+e.message+`
 
         /* ========== 7. 开场音乐 + 进入主场景 ==========
            两个原则：
-           1) 开场音乐用 <audio> + WeixinJSBridgeReady 抢自动播放（微信 iOS 唯一可靠的放行窗口）
-           2) 一旦点击进入，立刻彻底静音并销毁开场音乐，避免与主场景音乐重叠
+           1) 先静音加载 → metadata 就绪后定位到 musicStartAt → 再取消静音播放。
+              避免旧逻辑「先从 0 秒出声、再 seek 到 20 秒」造成的可听见跳变/卡顿。
+              微信桥窗口来得比 metadata 早时，先抢一次 muted play 解锁媒体会话，
+              真正的定位 + 出声交给 loadedmetadata 流程。
+           2) 一旦点击进入，立刻彻底静音并销毁开场音乐，避免与主场景音乐重叠。
         */
         var musicSrc = cfg.music || '';
         var introStartAt = cfg.musicStartAt || 0;
         var audio = null;
-        var audioStarted = false;    // 开场音乐是否已成功开始播放
-        var startingIntro = false;   // 防止多路触发重复调用 play()
-        var entered = false;         // 是否已点击进入主场景
-        var metadataHooked = false;  // loadedmetadata 监听只挂一次
+        var audioStarted = false;   // 开场音乐是否已（可听见地）开始播放
+        var entered = false;        // 是否已点击进入主场景
+        var wantPlay = false;       // 已请求播放，等定位完成后真正开播
+        var seekDone = false;       // 是否已定位到 musicStartAt
+        var metadataHooked = false; // loadedmetadata 监听只挂一次
 
         if(musicSrc){
           audio = document.createElement('audio');
@@ -346,7 +371,7 @@ Error generating stack: `+e.message+`
           audio.setAttribute('playsinline','');
           audio.setAttribute('webkit-playsinline','');
           audio.src = musicSrc;
-          audio.muted = false;
+          audio.muted = true;       // 定位前保持静音，防止 0s 出声
           audio.volume = 1;
           audio.style.cssText = 'position:absolute;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;pointer-events:none;';
           try{
@@ -355,73 +380,64 @@ Error generating stack: `+e.message+`
           } catch(err){}
         }
 
-        // 定位到 musicStartAt（metadata 就绪时才有效）
-        function seekIntroAudio(){
-          if(!audio || entered){return;}
+        // 定位到 musicStartAt（metadata 就绪时才有效），定位完才允许出声播放
+        function seekIntroAudio(cb){
+          if(!audio || entered){ seekDone = true; if(cb){cb();} return; }
           try{
             if(isFinite(audio.duration) && audio.duration > 1){
               var target = Math.max(0, Math.min(introStartAt, audio.duration - 1));
               audio.currentTime = target;
             }
           } catch(err){}
+          seekDone = true;
+          if(cb){cb();}
         }
 
-        // 尝试播放开场音乐
-        function tryStartIntroAudio(why){
-          if(!audio || entered || audioStarted || startingIntro){return;}
-          startingIntro = true;
-
-          var doPlay = function(){
-            if(!audio || entered){startingIntro = false;return;}
-            seekIntroAudio();
-            audio.muted = false;
-            audio.volume = 1;
-            var p = audio.play();
-            if(p && typeof p.then === 'function'){
-              p.then(function(){
-                if(entered){ try{audio.pause();}catch(err){} startingIntro = false; return; }
-                audioStarted = true;
-                startingIntro = false;
-              }).catch(function(){
-                startingIntro = false; // 被拦截，等下一个时机
-              });
-            } else {
-              audioStarted = !audio.paused;
-              startingIntro = false;
-            }
-          };
-
-          if(audio.readyState >= 1){
-            doPlay();
+        // 真正开播：此时已定位完毕，取消静音再 play，避免 0→startAt 的跳变
+        function doPlayIntro(){
+          if(!audio || entered || audioStarted){return;}
+          if(!seekDone){ seekIntroAudio(doPlayIntro); return; }
+          try{ audio.muted = false; }catch(err){}
+          try{ audio.volume = 1; }catch(err){}
+          var p = audio.play();
+          if(p && typeof p.then === 'function'){
+            p.then(function(){
+              if(entered){ try{audio.pause();}catch(err){} return; }
+              audioStarted = true;
+            }).catch(function(){
+              // 被拦截，等下一个触发（手势 / 桥）
+            });
           } else {
-            // metadata 未就绪：先抢 play（微信放行窗口很短），就绪后再定位
-            try{
-              audio.muted = false;
-              audio.volume = 1;
-              var p0 = audio.play();
-              if(p0 && typeof p0.then === 'function'){
-                p0.then(function(){
-                  if(entered){ startingIntro = false; return; }
-                  audioStarted = true;
-                  startingIntro = false;
-                  seekIntroAudio();
-                }).catch(function(){ startingIntro = false; });
-              } else {
-                audioStarted = !audio.paused;
-                startingIntro = false;
-              }
-            } catch(err){ startingIntro = false; }
-
-            if(!metadataHooked){
-              metadataHooked = true;
-              audio.addEventListener('loadedmetadata', function(){
-                if(entered){return;}
-                startingIntro = false;
-                if(!audioStarted){ tryStartIntroAudio('metadata-late'); }
-                else { seekIntroAudio(); }
-              }, {once:true});
-            }
+            audioStarted = !audio.paused;
           }
+        }
+
+        // 请求播放：metadata 就绪就定位 + 开播；未就绪则标记 wantPlay，
+        // 等 loadedmetadata 流程接管。微信桥窗口早到时先抢一次 muted play 解锁。
+        function tryStartIntroAudio(why){
+          if(!audio || entered || audioStarted){return;}
+          wantPlay = true;
+          if(audio.readyState >= 1){
+            if(!seekDone){ seekIntroAudio(doPlayIntro); }
+            else { doPlayIntro(); }
+          } else if(!metadataHooked){
+            metadataHooked = true;
+            try{
+              audio.muted = true;
+              var p0 = audio.play();
+              if(p0 && typeof p0.catch === 'function'){ p0.catch(function(){}); }
+            } catch(err){}
+          }
+        }
+
+        // metadata 就绪 → 定位 → 若已请求播放则开播
+        if(audio){
+          audio.addEventListener('loadedmetadata', function(){
+            if(entered){return;}
+            seekIntroAudio(function(){
+              if(wantPlay){ doPlayIntro(); }
+            });
+          }, {once:true});
         }
 
         /* ---- 多路触发 ---- */
@@ -433,12 +449,11 @@ Error generating stack: `+e.message+`
           tryStartIntroAudio('timeupdate-1st');
         });
         if(audio){
-          audio.addEventListener('loadedmetadata', function(){ tryStartIntroAudio('audio-metadata'); }, {once:true});
+          audio.addEventListener('canplay', function(){ tryStartIntroAudio('audio-canplay'); }, {once:true});
         }
-        setTimeout(function(){ tryStartIntroAudio('t300'); }, 300);
-        setTimeout(function(){ tryStartIntroAudio('t1000'); }, 1000);
-        setTimeout(function(){ tryStartIntroAudio('t2000'); }, 2000);
-        setTimeout(function(){ tryStartIntroAudio('t4000'); }, 4000);
+        setTimeout(function(){ tryStartIntroAudio('t800'); }, 800);
+        setTimeout(function(){ tryStartIntroAudio('t2500'); }, 2500);
+        setTimeout(function(){ tryStartIntroAudio('t5000'); }, 5000);
 
         /* ---- 微信（含 iOS）：WeixinJSBridgeReady 是可靠的自动播放窗口 ---- */
         if(isWeChat){
@@ -502,7 +517,7 @@ Error generating stack: `+e.message+`
             audio = null;
           }
           audioStarted = false;
-          startingIntro = false;
+          wantPlay = false;
 
           // 进入主场景（主场景自己播放 config.music）
           var goMain = function(){
@@ -541,13 +556,10 @@ Error generating stack: `+e.message+`
           var overlay = document.createElement('div');
           overlay.id = 'seasons-scene';
           var canvas = document.createElement('canvas');
-          var labelEl = document.createElement('div');
-          labelEl.className = 'ss-label';
           var hintEl = document.createElement('div');
           hintEl.className = 'ss-hint';
           hintEl.textContent = sc.enterHint || '轻触屏幕 · 继续';
           overlay.appendChild(canvas);
-          if(sc.showLabel !== false){ overlay.appendChild(labelEl); }
           overlay.appendChild(hintEl);
           document.body.appendChild(overlay);
           requestAnimationFrame(function(){ overlay.style.opacity = '1'; });
@@ -560,15 +572,14 @@ Error generating stack: `+e.message+`
           }
 
           var W = 0, H = 0, CX = 0, CY = 0, RX = 0, RY = 0, DPR = 1;
-          var stars = [], blades = [], flowers = [], snow = [], leaves = [], rimDots = [];
+          var stars = [], blades = [], flowers = [], snow = [], leaves = [], rimDots = [], ground = [];
 
           var PAL = [
-            { c:[104,192,84],  d:[64,148,72]  }, // 春
-            { c:[44,124,66],   d:[22,88,48]   }, // 夏
-            { c:[198,134,64],  d:[150,92,40]  }, // 秋
-            { c:[224,233,243], d:[170,188,206]}  // 冬
+            { b:[96,168,84],   l:[176,222,120], d:[50,110,58],   t:[216,244,170] }, // 春
+            { b:[44,110,62],   l:[110,180,100], d:[18,68,38],    t:[150,212,130] }, // 夏
+            { b:[186,124,58],  l:[232,182,104], d:[124,74,32],   t:[246,208,142] }, // 秋
+            { b:[206,218,232], l:[246,251,255], d:[150,168,190], t:[255,255,255] }  // 冬
           ];
-          var NAMES = (sc.labels && sc.labels.length === 4) ? sc.labels : ['春','夏','秋','冬'];
 
           function rnd(a,b){ return a + Math.random()*(b-a); }
           function smooth(t){ t = t < 0 ? 0 : (t > 1 ? 1 : t); return t*t*(3-2*t); }
@@ -577,30 +588,46 @@ Error generating stack: `+e.message+`
 
           function buildParticles(){
             stars = [];
-            for(var i=0;i<170;i++){
-              stars.push({ x:Math.random(), y:Math.random()*0.9, r:rnd(0.4,1.7), ph:Math.random()*6.283, sp:rnd(0.5,1.6) });
+            for(var i=0;i<230;i++){
+              stars.push({ x:Math.random(), y:Math.random()*0.92, r:rnd(0.35,1.9), ph:Math.random()*6.283, sp:rnd(0.4,1.5), warm:Math.random()<0.18 });
             }
             blades = [];
-            var n = W < 768 ? 900 : 1600;
+            var n = W < 768 ? 1200 : 2000;
             for(var j=0;j<n;j++){
               var a = Math.random()*6.283, r = Math.sqrt(Math.random())*0.985;
-              blades.push({ u:Math.cos(a)*r, v:Math.sin(a)*r, h:rnd(7,16), ph:Math.random()*6.283, amp:rnd(0.6,2.2), sh:rnd(0.78,1.14) });
+              var depth = 0.5 + 0.5*Math.sin(a); // 下方视为近景，草略高
+              blades.push({
+                u:Math.cos(a)*r, v:Math.sin(a)*r,
+                h:rnd(9,20) * (1 + 0.28*depth),
+                ph:Math.random()*6.283,
+                amp:rnd(0.5,2.8),
+                w:rnd(0.6,1.25),
+                jit:rnd(0.86,1.14),
+                tone:Math.random()
+              });
             }
+            blades.sort(function(p,q){ return p.v - q.v; }); // 由远及近，层次更自然
             flowers = [];
-            for(var k=0;k<90;k++){
+            for(var k=0;k<110;k++){
               var fa = Math.random()*6.283, fr = Math.sqrt(Math.random())*0.96;
-              flowers.push({ u:Math.cos(fa)*fr, v:Math.sin(fa)*fr, r:rnd(0.8,2.1), ph:Math.random()*6.283 });
+              flowers.push({ u:Math.cos(fa)*fr, v:Math.sin(fa)*fr, r:rnd(0.7,1.8), ph:Math.random()*6.283 });
             }
             snow = [];
-            for(var s=0;s<90;s++){
-              snow.push({ x:Math.random(), y:Math.random(), r:rnd(0.7,2.2), vx:rnd(-0.008,0.008), vy:rnd(0.02,0.055), ph:Math.random()*6.283 });
+            for(var s=0;s<130;s++){
+              snow.push({ x:Math.random(), y:Math.random(), r:rnd(0.6,2.4), vx:rnd(-0.006,0.006), vy:rnd(0.015,0.05), ph:Math.random()*6.283 });
             }
             leaves = [];
-            for(var l=0;l<34;l++){
-              leaves.push({ x:Math.random(), y:Math.random(), r:rnd(1.4,3.4), ph:Math.random()*6.283, vx:rnd(-0.02,0.02), vy:rnd(0.015,0.045), rot:rnd(0,6.283) });
+            for(var l=0;l<44;l++){
+              leaves.push({ x:Math.random(), y:Math.random(), r:rnd(1.3,3.2), ph:Math.random()*6.283, vx:rnd(-0.02,0.02), vy:rnd(0.012,0.04), rot:rnd(0,6.283) });
             }
             rimDots = [];
-            for(var d=0;d<72;d++){ rimDots.push({ a:d/72*6.283, r:rnd(0.9,2.0), ph:Math.random()*6.283 }); }
+            for(var d=0;d<64;d++){ rimDots.push({ a:d/64*6.283, r:rnd(0.8,1.8), ph:Math.random()*6.283 }); }
+            ground = [];
+            var gn = W < 768 ? 420 : 720;
+            for(var g=0;g<gn;g++){
+              var ga = Math.random()*6.283, gr = Math.sqrt(Math.random())*0.99;
+              ground.push({ u:Math.cos(ga)*gr, v:Math.sin(ga)*gr, len:rnd(2,7), tone:Math.random() });
+            }
           }
 
           function resize(){
@@ -647,7 +674,6 @@ Error generating stack: `+e.message+`
           var totalLen = sc.duration || 26;
           var t0 = performance.now();
           var raf = 0;
-          var lastLabelIdx = -1;
 
           function draw(el){
             var f = el / cycleLen;
@@ -659,68 +685,93 @@ Error generating stack: `+e.message+`
             var from = PAL[idx], to = PAL[(idx+1)%4];
             var seasonPos = f % 4;
 
-            // ---- 背景 ----
+            // ---- 背景：深空 + 星云 ----
             ctx.setTransform(DPR,0,0,DPR,0,0);
             ctx.clearRect(0,0,W,H);
-            ctx.fillStyle = '#04060c';
+            var bg = ctx.createRadialGradient(W*0.32, H*0.18, 0, W*0.5, H*0.5, Math.max(W,H)*0.85);
+            bg.addColorStop(0,'#0a1220');
+            bg.addColorStop(0.55,'#05080f');
+            bg.addColorStop(1,'#020307');
+            ctx.fillStyle = bg;
             ctx.fillRect(0,0,W,H);
 
+            // 星云
+            var neb1 = ctx.createRadialGradient(W*0.16, H*0.22, 0, W*0.16, H*0.22, W*0.42);
+            neb1.addColorStop(0,'rgba(70,96,180,0.10)');
+            neb1.addColorStop(1,'rgba(70,96,180,0)');
+            ctx.fillStyle = neb1; ctx.fillRect(0,0,W,H);
+            var neb2 = ctx.createRadialGradient(W*0.86, H*0.72, 0, W*0.86, H*0.72, W*0.40);
+            neb2.addColorStop(0,'rgba(120,80,170,0.07)');
+            neb2.addColorStop(1,'rgba(120,80,170,0)');
+            ctx.fillStyle = neb2; ctx.fillRect(0,0,W,H);
+
             // 银河带
-            var mg = ctx.createLinearGradient(0, H*0.05, W, H*0.75);
+            var mg = ctx.createLinearGradient(0, H*0.02, W, H*0.8);
             mg.addColorStop(0,'rgba(90,120,190,0)');
-            mg.addColorStop(0.45,'rgba(120,150,215,0.13)');
-            mg.addColorStop(0.55,'rgba(150,170,220,0.10)');
+            mg.addColorStop(0.42,'rgba(130,158,220,0.12)');
+            mg.addColorStop(0.58,'rgba(168,184,228,0.09)');
             mg.addColorStop(1,'rgba(90,120,190,0)');
             ctx.fillStyle = mg;
             ctx.fillRect(0,0,W,H);
 
-            // 星星
+            // 星星（大小 / 冷暖 / 闪烁各异）
             for(var i=0;i<stars.length;i++){
               var st = stars[i];
-              var tw = 0.3 + 0.7*Math.abs(Math.sin(el*st.sp + st.ph));
-              ctx.fillStyle = 'rgba(228,240,255,'+(0.72*tw)+')';
+              var tw = 0.25 + 0.75*Math.abs(Math.sin(el*st.sp + st.ph));
+              ctx.fillStyle = st.warm
+                ? 'rgba(255,236,204,'+(0.75*tw)+')'
+                : 'rgba(226,240,255,'+(0.8*tw)+')';
               ctx.beginPath(); ctx.arc(st.x*W, st.y*H, st.r, 0, 6.283); ctx.fill();
+              if(st.r > 1.5){
+                ctx.strokeStyle = 'rgba(210,230,255,'+(0.16*tw)+')';
+                ctx.lineWidth = 0.6;
+                ctx.beginPath();
+                ctx.moveTo(st.x*W-4, st.y*H); ctx.lineTo(st.x*W+4, st.y*H);
+                ctx.moveTo(st.x*W, st.y*H-4); ctx.lineTo(st.x*W, st.y*H+4);
+                ctx.stroke();
+              }
             }
 
-            // 星球外光晕
-            var halo = ctx.createRadialGradient(CX, CY, RX*0.55, CX, CY, RX*1.28);
-            halo.addColorStop(0,'rgba(120,170,220,0.10)');
-            halo.addColorStop(1,'rgba(120,170,220,0)');
+            // 星球外层光晕
+            var halo = ctx.createRadialGradient(CX, CY, RX*0.62, CX, CY, RX*1.32);
+            halo.addColorStop(0,'rgba(110,160,215,0.10)');
+            halo.addColorStop(0.6,'rgba(110,160,215,0.045)');
+            halo.addColorStop(1,'rgba(110,160,215,0)');
             ctx.fillStyle = halo;
-            ctx.beginPath(); ctx.ellipse(CX, CY, RX*1.28, RY*1.28, 0, 0, 6.283); ctx.fill();
+            ctx.beginPath(); ctx.ellipse(CX, CY, RX*1.32, RY*1.32, 0, 0, 6.283); ctx.fill();
 
-            // ---- 星球地面（144 个扇形拼出季节扫过的颜色） ----
+            // ---- 星球地面（扇形拼接 + 光照 + 噪声） ----
+            var SUN = 2.35; // 光源方向（左上）
             ctx.save();
             ctx.translate(CX, CY);
             ctx.scale(1, RY/RX);
-            var N = 144;
+            var N = 360;
             for(var w=0; w<N; w++){
-              var a0 = (w/N)*6.283, a1 = ((w+1)/N)*6.283 + 0.012;
+              var a0 = (w/N)*6.283, a1 = ((w+1)/N)*6.283 + 0.006;
               var mid = (a0+a1)*0.5;
-              var col = mixC(from.c, to.c, mixFactor(mid, sweep));
-              var sh = 0.93 + 0.07*Math.sin(mid*7 + 1.3);
-              ctx.fillStyle = rgba([col[0]*sh, col[1]*sh, col[2]*sh], 1);
+              var col = mixC(from.b, to.b, mixFactor(mid, sweep));
+              var lit = 0.84 + 0.20*(0.5 + 0.5*Math.cos(mid - SUN)); // 左上亮、右下暗
+              ctx.fillStyle = rgba([col[0]*lit, col[1]*lit, col[2]*lit], 1);
               ctx.beginPath();
               ctx.moveTo(0,0);
               ctx.arc(0, 0, RX, a0, a1);
               ctx.closePath();
               ctx.fill();
             }
-            // 季节分界处的柔光（像一道扫过的光）
+            // 季节分界：柔光带 + 一道细亮线
             if(sweep > 0.001 && sweep < 6.283){
               var glowA = Math.sin((sweep/6.283) * Math.PI);
               ctx.save();
               ctx.rotate(sweep);
               var gg = ctx.createLinearGradient(0,0,RX,0);
               gg.addColorStop(0,'rgba(255,248,220,0)');
-              gg.addColorStop(0.55,'rgba(255,246,210,'+(0.10*glowA)+')');
-              gg.addColorStop(1,'rgba(255,250,232,'+(0.32*glowA)+')');
+              gg.addColorStop(0.62,'rgba(255,246,214,'+(0.09*glowA)+')');
+              gg.addColorStop(1,'rgba(255,252,238,'+(0.30*glowA)+')');
               ctx.fillStyle = gg;
-              ctx.beginPath();
-              ctx.moveTo(0,0);
-              ctx.arc(0,0,RX,-0.42,0.42);
-              ctx.closePath();
-              ctx.fill();
+              ctx.beginPath(); ctx.moveTo(0,0); ctx.arc(0,0,RX,-0.6,0.6); ctx.closePath(); ctx.fill();
+              ctx.strokeStyle = 'rgba(255,250,235,'+(0.35*glowA)+')';
+              ctx.lineWidth = 0.8;
+              ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(RX,0); ctx.stroke();
               ctx.restore();
             }
             ctx.restore();
@@ -739,30 +790,64 @@ Error generating stack: `+e.message+`
             ctx.save();
             clipDisc();
 
-            // 光照与暗角，制造球体立体感
-            var lg = ctx.createLinearGradient(CX-RX, CY-RY, CX+RX, CY+RY);
-            lg.addColorStop(0,'rgba(255,255,255,0.15)');
-            lg.addColorStop(0.5,'rgba(255,255,255,0.02)');
-            lg.addColorStop(1,'rgba(0,0,0,0.34)');
+            // 球面明暗：左上高光、右下阴影
+            var lg = ctx.createLinearGradient(CX-RX*0.9, CY-RY, CX+RX*0.9, CY+RY*1.1);
+            lg.addColorStop(0,'rgba(255,255,255,0.16)');
+            lg.addColorStop(0.45,'rgba(255,255,255,0.03)');
+            lg.addColorStop(1,'rgba(0,0,0,0.40)');
             ctx.fillStyle = lg;
             ctx.fillRect(CX-RX, CY-RY, RX*2, RY*2);
 
-            // 草叶
+            // 边缘内阴影，让圆盘更有厚度
+            var edge = ctx.createRadialGradient(CX, CY, RX*0.55, CX, CY, RX*1.0);
+            edge.addColorStop(0,'rgba(0,0,0,0)');
+            edge.addColorStop(1,'rgba(0,0,0,0.30)');
+            ctx.fillStyle = edge;
+            ctx.fillRect(CX-RX, CY-RY, RX*2, RY*2);
+
+            // 底层草茬阴影，增加地面纹理
+            for(var gb=0; gb<ground.length; gb++){
+              var gt = ground[gb];
+              var gx = CX + gt.u*RX, gy = CY + gt.v*RY;
+              var ga2 = Math.atan2(gt.v, gt.u);
+              if(ga2 < 0){ ga2 += 6.283; }
+              var gcol = mixC(from.d, to.d, mixFactor(ga2, sweep));
+              ctx.strokeStyle = rgba([gcol[0]*0.6, gcol[1]*0.6, gcol[2]*0.6], 0.22);
+              ctx.lineWidth = 1.3;
+              ctx.beginPath(); ctx.moveTo(gx, gy); ctx.lineTo(gx+gt.len*0.4, gy-gt.len*0.2); ctx.stroke();
+            }
+
+            // 草叶：由远及近，深色根部 + 受光顶端，形成真实草地质感
             for(var b=0;b<blades.length;b++){
               var bd = blades[b];
               var ang = Math.atan2(bd.v, bd.u);
               if(ang < 0){ ang += 6.283; }
-              var bc = mixC(from.c, to.c, mixFactor(ang, sweep));
+              var bm = mixFactor(ang, sweep);
+              var baseC = mixC(from.b, to.b, bm);
+              var darkC = mixC(baseC, mixC(from.d, to.d, bm), 0.45);
+              var lightC = mixC(baseC, mixC(from.l, to.l, bm), 0.6);
+              var shade = 0.86 + 0.20*(0.5 + 0.5*Math.cos(ang - SUN));
               var bx = CX + bd.u*RX;
               var by = CY + bd.v*RY;
-              var bh = bd.h * (RX/300);
-              var sway = Math.sin(el*1.6 + bd.ph) * bd.amp;
-              ctx.strokeStyle = rgba([bc[0]*bd.sh, bc[1]*bd.sh, bc[2]*bd.sh], 0.85);
-              ctx.lineWidth = 0.9;
+              var bh = bd.h * (RX/300) * (1 + 0.20*bd.v);
+              var sway = Math.sin(el*1.3 + bd.ph + bd.u*2.2) * bd.amp;
+              var tipX = bx + sway, tipY = by - bh;
+              // 主杆（偏暗）
+              ctx.strokeStyle = rgba([darkC[0]*shade, darkC[1]*shade, darkC[2]*shade], 0.88);
+              ctx.lineWidth = Math.max(0.6, bd.w*0.9);
               ctx.beginPath();
               ctx.moveTo(bx, by);
-              ctx.quadraticCurveTo(bx + sway*0.5, by - bh*0.6, bx + sway, by - bh);
+              ctx.quadraticCurveTo(bx + sway*0.35, by - bh*0.6, tipX, tipY);
               ctx.stroke();
+              // 顶端受光（偏亮）
+              if(bd.tone > 0.35){
+                ctx.strokeStyle = rgba([lightC[0]*shade, lightC[1]*shade, lightC[2]*shade], 0.55);
+                ctx.lineWidth = Math.max(0.45, bd.w*0.6);
+                ctx.beginPath();
+                ctx.moveTo(bx + sway*0.62, by - bh*0.66);
+                ctx.quadraticCurveTo(bx + sway*0.85, by - bh*0.86, tipX, tipY);
+                ctx.stroke();
+              }
             }
 
             // 春：白色小花
@@ -793,6 +878,13 @@ Error generating stack: `+e.message+`
               }
             }
 
+            // 冬：地面积雪覆盖
+            var winterCover = Math.max(0, 1 - Math.min(Math.abs(seasonPos-3), 4-Math.abs(seasonPos-3))/0.8);
+            if(winterCover > 0.05){
+              ctx.fillStyle = 'rgba(238,246,255,'+(0.42*winterCover)+')';
+              ctx.fillRect(CX-RX, CY-RY, RX*2, RY*2);
+            }
+
             ctx.restore(); // 结束星球裁剪
 
             // 冬：雪（覆盖整个画面，更像飘雪）
@@ -819,21 +911,30 @@ Error generating stack: `+e.message+`
 
             // ---- 中心黑洞 ----
             var ccx = CX, ccy = CY - RY*0.02;
-            var rg = ctx.createRadialGradient(ccx, ccy, 1, ccx, ccy, RX*0.30);
-            rg.addColorStop(0,'rgba(255,236,190,0.22)');
-            rg.addColorStop(0.45,'rgba(255,236,190,0.05)');
-            rg.addColorStop(1,'rgba(255,236,190,0)');
+            // 外层暖光
+            var rg = ctx.createRadialGradient(ccx, ccy, RX*0.02, ccx, ccy, RX*0.32);
+            rg.addColorStop(0,'rgba(255,238,200,0.26)');
+            rg.addColorStop(0.35,'rgba(255,230,180,0.08)');
+            rg.addColorStop(1,'rgba(255,230,180,0)');
             ctx.fillStyle = rg;
-            ctx.beginPath(); ctx.ellipse(ccx, ccy, RX*0.30, RY*0.30, 0, 0, 6.283); ctx.fill();
-            ctx.fillStyle = '#03050a';
+            ctx.beginPath(); ctx.ellipse(ccx, ccy, RX*0.32, RY*0.32, 0, 0, 6.283); ctx.fill();
+            // 黑洞本体
+            var hole = ctx.createRadialGradient(ccx, ccy, 1, ccx, ccy, RX*0.19);
+            hole.addColorStop(0,'#000206');
+            hole.addColorStop(0.75,'#02040a');
+            hole.addColorStop(1,'#050a14');
+            ctx.fillStyle = hole;
             ctx.beginPath(); ctx.ellipse(ccx, ccy, RX*0.19, RY*0.19, 0, 0, 6.283); ctx.fill();
-            ctx.strokeStyle = 'rgba(190,215,255,0.5)';
-            ctx.lineWidth = 1.2;
-            ctx.beginPath(); ctx.ellipse(ccx, ccy, RX*0.19, RY*0.19, 0, 0, 6.283); ctx.stroke();
-            // 黑洞里的微星
+            // 外圈细环
+            ctx.strokeStyle = 'rgba(186,212,255,0.45)';
+            ctx.lineWidth = 1.1;
+            ctx.beginPath(); ctx.ellipse(ccx, ccy, RX*0.195, RY*0.195, 0, 0, 6.283); ctx.stroke();
+            ctx.strokeStyle = 'rgba(255,232,190,0.20)';
+            ctx.beginPath(); ctx.ellipse(ccx, ccy, RX*0.215, RY*0.215, 0, 0, 6.283); ctx.stroke();
+            // 内部微星
             for(var ms=0; ms<26; ms++){
               var ma = ms*2.399 + el*0.05, mr = (ms%7)/7*RX*0.15;
-              ctx.fillStyle = 'rgba(220,235,255,'+(0.25+0.5*Math.abs(Math.sin(el+ms)))+')';
+              ctx.fillStyle = 'rgba(220,235,255,'+(0.22+0.5*Math.abs(Math.sin(el+ms)))+')';
               ctx.beginPath(); ctx.arc(ccx+Math.cos(ma)*mr, ccy+Math.sin(ma)*mr*0.62, 0.8, 0, 6.283); ctx.fill();
             }
 
@@ -848,21 +949,33 @@ Error generating stack: `+e.message+`
             ol.addColorStop(0.5,'rgba(255,242,205,0.85)');
             ol.addColorStop(0.75,'rgba(255,232,170,0.5)');
             ol.addColorStop(1,'rgba(255,226,150,0)');
+            ctx.save();
+            ctx.shadowColor = 'rgba(255,220,150,0.35)';
+            ctx.shadowBlur = 6;
             ctx.strokeStyle = ol;
             ctx.lineWidth = 1.1;
             ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke();
+            ctx.restore();
 
             var sp = 0.5 - 0.5*Math.cos(el*0.45);
             var sx = x1 + (x2-x1)*sp, sy = y1 + (y2-y1)*sp;
             ctx.save();
-            ctx.shadowColor = 'rgba(255,220,140,0.9)';
-            ctx.shadowBlur = 16;
+            ctx.shadowColor = 'rgba(255,220,140,0.95)';
+            ctx.shadowBlur = 18;
             ctx.fillStyle = 'rgba(255,238,185,0.95)';
             ctx.beginPath(); ctx.ellipse(sx, sy, 7, 2.6, ang2, 0, 6.283); ctx.fill();
+            // 小小的镜头光斑
+            ctx.shadowBlur = 0;
+            ctx.fillStyle = 'rgba(255,252,235,0.85)';
+            ctx.beginPath(); ctx.arc(sx, sy, 1.6, 0, 6.283); ctx.fill();
             ctx.restore();
 
             // ---- 两只小猫 ----
             if(sc.showCats !== false){
+              // 先画柔和投影
+              ctx.fillStyle = 'rgba(0,0,0,0.22)';
+              ctx.beginPath(); ctx.ellipse(CX - RX*0.06, CY + RY*0.318, RX*0.052, RX*0.013, 0, 0, 6.283); ctx.fill();
+              ctx.beginPath(); ctx.ellipse(CX + RX*0.12, CY + RY*0.278, RX*0.046, RX*0.011, 0, 0, 6.283); ctx.fill();
               drawCat(CX - RX*0.06, CY + RY*0.30, RX*0.0052, 'rgba(255,248,236,0.95)', 1, el);
               drawCat(CX + RX*0.12, CY + RY*0.26, RX*0.0046, 'rgba(22,18,24,0.95)', -1, el);
             }
@@ -870,20 +983,10 @@ Error generating stack: `+e.message+`
             // ---- 暗角 ----
             var vg = ctx.createRadialGradient(W*0.5, H*0.46, Math.min(W,H)*0.22, W*0.5, H*0.5, Math.max(W,H)*0.78);
             vg.addColorStop(0,'rgba(0,0,0,0)');
-            vg.addColorStop(1,'rgba(0,0,0,0.62)');
+            vg.addColorStop(0.7,'rgba(0,0,0,0.20)');
+            vg.addColorStop(1,'rgba(0,0,0,0.68)');
             ctx.fillStyle = vg;
             ctx.fillRect(0,0,W,H);
-
-            // ---- 季节名 ----
-            if(sc.showLabel !== false){
-              var labelIdx = u > 0.55 ? (idx+1)%4 : idx;
-              if(labelIdx !== lastLabelIdx){
-                lastLabelIdx = labelIdx;
-                labelEl.classList.remove('show');
-                labelEl.textContent = NAMES[labelIdx];
-                setTimeout(function(){ try{ labelEl.classList.add('show'); }catch(err){} }, 40);
-              }
-            }
           }
 
           // ---- 场景音乐（独立配置） ----

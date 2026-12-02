@@ -137,8 +137,6 @@ endingWhisper: "to a good friend, and a good year.",
     cycle: 6.5,                 // 每个季节的时长（秒），春夏秋冬轮流
     music: "music/default.mp3", // 四季场景单独的音乐，留空 "" 则不播放
     musicStartAt: 0,            // 音乐从第几秒开始
-    labels: ["春", "夏", "秋", "冬"], // 场景上显示的季节名
-    showLabel: true,            // 是否显示季节名
     showCats: true,             // 是否显示草地上的两只小猫
     enterHint: "轻触屏幕 · 继续", // 底部提示文字
   },
