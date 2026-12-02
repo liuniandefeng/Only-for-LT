@@ -42,6 +42,41 @@ Error generating stack: `+e.message+`
 /*$vite$:1*/</style>
 </head>
 <body>
+  <script>
+    /* 尽早创建开场视频：在解析主 bundle 之前创建并开始下载，避免加载慢 */
+    (function(){
+      try{
+        var c = window.SITE_CONFIG && window.SITE_CONFIG.introVideo;
+        if(!c || c.enabled === false || !c.src){return;}
+        var ov = document.createElement('div');
+        ov.id = 'intro-video-overlay';
+        ov.style.cssText = 'position:fixed;inset:0;z-index:99999;background:#000;overflow:hidden;display:flex;align-items:center;justify-content:center';
+        var v = document.createElement('video');
+        v.id = 'intro-video';
+        v.setAttribute('autoplay','');
+        v.setAttribute('muted','');
+        v.setAttribute('loop','');
+        v.setAttribute('playsinline','');
+        v.setAttribute('webkit-playsinline','');
+        v.setAttribute('preload','auto');
+        v.muted = true;
+        v.defaultMuted = true;
+        v.loop = true;
+        v.autoplay = true;
+        v.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.85;background:#000 center/cover no-repeat';
+        if(c.poster){
+          v.setAttribute('poster', c.poster);
+          v.style.backgroundImage = 'url(' + c.poster + ')';
+        }
+        v.src = c.src;
+        ov.appendChild(v);
+        document.body.appendChild(ov);
+        try{ v.load(); }catch(e){}
+        var p = v.play();
+        if(p && typeof p.catch === 'function'){ p.catch(function(){}); }
+      }catch(e){}
+    })();
+  </script>
   <div id="root"></div>
   <style>
     #intro-video-overlay{position:fixed;inset:0;z-index:99999;background:#000;display:flex;align-items:center;justify-content:center;overflow:hidden;opacity:1;transition:opacity .8s ease}
@@ -76,12 +111,14 @@ Error generating stack: `+e.message+`
         var cfg = siteCfg.introVideo;
         if(!cfg || cfg.enabled === false || !cfg.src){return;}
 
-        var ov = document.createElement('div');
-        ov.id = 'intro-video-overlay';
+        var ov = document.getElementById('intro-video-overlay');
+        if(!ov){ ov = document.createElement('div'); ov.id = 'intro-video-overlay'; }
 
         /* ========== 2. video：属性分 UA 设置 ==========
-                        X5 专用属性只给 Android；iOS 加了反而会被 X5 接管成黑屏占位 */
-        var video = document.createElement('video');
+                        X5 专用属性只给 Android；iOS 加了反而会被 X5 接管成黑屏占位
+                        head 里为「尽早下载」已提前创建过 video，这里优先复用 */
+        var video = document.getElementById('intro-video');
+        if(!video){ video = document.createElement('video'); video.id = 'intro-video'; }
 
         // 必须的 HTML attributes（布尔型用空字符串）
         video.setAttribute('autoplay','');
@@ -107,10 +144,15 @@ Error generating stack: `+e.message+`
         video.webkitPlaysInline = true;
         video.preload = 'auto';
 
-        // src 必须最后设，再显式 load()
-        video.src = cfg.src;
-        try{video.setAttribute('src', cfg.src);}catch(err){}
-        video.onerror = function(){ov.remove();};
+        // src 必须最后设；head 已经设过就不要再设，避免打断已开始的下载
+        if(!video.getAttribute('src')){
+          video.src = cfg.src;
+          try{video.setAttribute('src', cfg.src);}catch(err){}
+        }
+        if(cfg.poster && video.getAttribute('poster') !== cfg.poster){
+          video.setAttribute('poster', cfg.poster);
+        }
+        video.onerror = function(){try{ov.remove();}catch(err){}};
 
         /* ========== 3. play() 多路触发 ========== */
         var videoPlaying = false;
@@ -130,6 +172,14 @@ Error generating stack: `+e.message+`
 
         // 事件触发
         video.addEventListener('playing',  function(){videoPlaying = true;});
+        // 被意外暂停（浏览器策略 / DOM 变动）时自动恢复，直到用户点击进入
+        video.addEventListener('pause', function(){
+          videoPlaying = false;
+          if(done){return;}
+          setTimeout(function(){
+            if(video.paused && !done){ tryPlay('resume-after-pause'); }
+          }, 350);
+        });
         video.addEventListener('canplay',  function(){tryPlay('canplay');}, {once:true});
         video.addEventListener('loadedmetadata', function(){tryPlay('loadedmetadata');}, {once:true});
         video.addEventListener('dataavailable',  function(){tryPlay('dataavailable');});
@@ -178,14 +228,33 @@ Error generating stack: `+e.message+`
         content.appendChild(t);
         content.appendChild(e);
         content.appendChild(hint);
-        ov.appendChild(video);
+        if(video.parentNode !== ov){ ov.appendChild(video); }
         ov.appendChild(scrim);
         ov.appendChild(content);
-        document.body.appendChild(ov);
+        // 已在 body 里就不要重复搬动（搬动 DOM 可能让播放中的视频被重置）
+        if(ov.parentNode !== document.body){ document.body.appendChild(ov); }
 
-        // !! 关键：append 到 DOM 之后再显式 load + play
-        try{video.load();}catch(err){}
+        // 只有还没开始加载时才 load()，避免重复打断已经进行的下载
+        if(!video.getAttribute('src')){ try{video.load();}catch(err){} }
         tryPlay('afterAppend');
+
+        /* ========== 5.1 自动播放持续兜底 ========== */
+        var retryTimer = setInterval(function(){
+          if(videoPlaying || !ov.parentNode){ clearInterval(retryTimer); return; }
+          if(video.paused){ tryPlay('retry'); }
+        }, 1200);
+        document.addEventListener('visibilitychange', function(){
+          if(document.visibilityState === 'visible' && video.paused && !done){ tryPlay('visible'); }
+        });
+        window.addEventListener('pageshow', function(){
+          if(video.paused && !done){ tryPlay('pageshow'); }
+        });
+        window.addEventListener('touchstart', function(){
+          if(video.paused && !done){ tryPlay('firstTouch'); }
+        }, {once:true, passive:true});
+        window.addEventListener('click', function(){
+          if(video.paused && !done){ tryPlay('firstClick'); }
+        }, {once:true});
 
         /* ========== 6. timeline 时间轴文案（不变） ========== */
         var timeline = null;

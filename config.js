@@ -113,6 +113,7 @@ endingWhisper: "to a good friend, and a good year.",
   introVideo: {
     enabled: true,
     src: "videos/intro.mp4",
+    poster: "videos/intro-poster.jpg", // 视频加载完成前显示的首帧图，留空则不显示
     overlayText: "在这片星空下，\n先祝你生日快乐。",
     overlayTextEnglish: "some people feel like old friends, right away.",
     enterHint: "轻触屏幕 · 接收这份祝福",
@@ -131,7 +132,7 @@ endingWhisper: "to a good friend, and a good year.",
 
   // 开场视频之后的「四季轮换」星球场景（可单独配音乐、可显示/隐藏）
   seasons: {
-    enabled: true,              // false = 跳过四季场景，直接进入主场景
+    enabled: false,              // false = 跳过四季场景，直接进入主场景
     duration: 26,               // 场景总时长（秒），播完自动进入主场景
     cycle: 6.5,                 // 每个季节的时长（秒），春夏秋冬轮流
     music: "music/default.mp3", // 四季场景单独的音乐，留空 "" 则不播放
