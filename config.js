@@ -117,25 +117,24 @@ endingWhisper: "to a good friend, and a good year.",
     overlayText: "在这片星空下，\n先祝你生日快乐。",
     overlayTextEnglish: "some people feel like old friends, right away.",
     enterHint: "轻触屏幕 · 接收这份祝福",
-    music: "music/哼唱版.mp3",
-    musicStartAt: 20,
+    music: "voices/intro-mix.mp3", // 已把「哼唱版(从20s起) + 克隆人声朗读」预混成一条音轨
+    musicStartAt: 0,               // 预混音轨本身就从 20s 处开始，所以这里填 0
     fadeOut: true,
 
     timeline: [
-      { time: 1.5, overlayText: "认识不久，\n却已经想认真祝你生日快乐。", overlayTextEnglish: "some people feel like old friends, right away." },
-      { time: 4,   overlayText: "很高兴认识你。", overlayTextEnglish: "really, truly glad we met." },
-      { time: 7,   overlayText: "穿过整个宇宙，\n赶在你生日之前，把祝福送到。", overlayTextEnglish: "traveled across the universe, just to be here on your day." },
-      { time: 10.5, overlayText: "新的一岁，\n愿你被温柔以待。", overlayTextEnglish: "may this new year treat you kindly." },
-      { time: 14.5, overlayText: "生日快乐，\n朋友。", overlayTextEnglish: "happy birthday, friend.", enterHint: "轻触屏幕 · 进入我们的宇宙" },
+      { time: 2.96, overlayText: "认识不久，\n却已经想认真祝你生日快乐。", overlayTextEnglish: "some people feel like old friends, right away." },
+      { time: 6.5,  overlayText: "很高兴认识你。", overlayTextEnglish: "really, truly glad we met." },
+      { time: 7.93, overlayText: "穿过整个宇宙，\n赶在你生日之前，把祝福送到。", overlayTextEnglish: "traveled across the universe, just to be here on your day." },
+      { time: 12.33, overlayText: "新的一岁，\n愿你被温柔以待。", overlayTextEnglish: "may this new year treat you kindly." },
+      { time: 15.06, overlayText: "生日快乐，\n朋友。", overlayTextEnglish: "happy birthday, friend.", enterHint: "轻触屏幕 · 进入我们的宇宙" },
     ],
 
-    // 开场视频里的「人声朗读」—— 并行于 BGM，互不干扰
-    // enabled: false 就完全不加载人声轨道（网站行为和以前一样）
-    // segments: 按数组顺序连续朗读，一段播完自动接下一段
-    //           time 只作备注（便于你对照文案顺序），不参与播放调度
-    //           音色：MiniMax 克隆音色 ltfriend2026（来自你上传的视频）
+    // 开场视频里的「人声朗读」——已混进上面的 intro-mix.mp3（单音轨，避免移动端多音频抢占导致视频停住 / BGM 卡顿）
+    // 如需改回「人声独立音轨」，把 enabled 改成 true，并把 music 换回 "music/哼唱版.mp3"、musicStartAt 改回 20
+    // segments: 按数组顺序连续朗读，一段播完自动接下一段；time 只作备注
+    // 音色：MiniMax 克隆音色 ltfriend2026（来自你上传的视频）
     introVoice: {
-      enabled: true,
+      enabled: false,
       volume: 0.8,          // 人声相对音量，BGM 不影响
       segments: [
         { time: 0.0,  audio: "voices/intro-0.mp3", text: "在这片星空下，先祝你生日快乐。" },

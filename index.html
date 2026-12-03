@@ -167,9 +167,11 @@ Error generating stack: `+e.message+`
         }
 
         function tryPlay(tag){
-          if(videoPlaying){return;}
-          if(!video.paused){videoPlaying = true; hidePoster(); return;}
-          var p = video.play();
+          // 以实际状态为准，避免 videoPlaying 标记过期导致后续兜底全部失效
+          if(!video.paused){ videoPlaying = true; hidePoster(); return; }
+          videoPlaying = false;
+          var p;
+          try{ p = video.play(); }catch(err){ p = null; }
           if(p && typeof p.then === 'function'){
             p.then(function(){videoPlaying = true; hidePoster();}).catch(function(){
               // play() 被拒绝 — 等下一个时机
@@ -184,7 +186,7 @@ Error generating stack: `+e.message+`
         video.addEventListener('playing',  function(){videoPlaying = true; hidePoster();});
         // timeupdate 比 playing 更可靠地表示「画面在走」，用它来撤封面
         video.addEventListener('timeupdate', function(){ if(video.currentTime > 0){ hidePoster(); } });
-        // 被意外暂停（浏览器策略 / DOM 变动）时自动恢复，直到用户点击进入
+        // 被意外暂停（浏览器策略 / DOM 变动 / 音频抢占会话）时自动恢复，直到用户点击进入
         video.addEventListener('pause', function(){
           videoPlaying = false;
           if(done){return;}
@@ -201,10 +203,15 @@ Error generating stack: `+e.message+`
         setTimeout(function(){tryPlay('t800');}, 800);
         setTimeout(function(){tryPlay('t2000');}, 2000);
         setTimeout(function(){tryPlay('t3500');}, 3500);
+        // 持续守护：只要还没进入主场景，视频一旦停了就拉起来（含被音频抢会话的情况）
+        var playGuardTimer = setInterval(function(){
+          if(done || !ov.parentNode){ clearInterval(playGuardTimer); return; }
+          if(video.paused){ tryPlay('guard'); }
+        }, 1000);
         // 看门狗：6s 后若数据已就绪却仍未播，强制 reload 一次再 play（兜底极端 UA）
         setTimeout(function(){
-          if(done || videoPlaying){return;}
-          if(video.readyState >= 3 && video.paused){
+          if(done || !video.paused){return;}
+          if(video.readyState >= 3){
             try{ video.load(); }catch(err){}
             setTimeout(function(){ tryPlay('watchdog'); }, 200);
           }
@@ -487,13 +494,14 @@ Error generating stack: `+e.message+`
             p.then(function(){
               if(entered){ try{audio.pause();}catch(err){} return; }
               audioStarted = true;
-              tryStartVoice();   // BGM 已放行，顺带启动人声朗读
+              // 音频起播可能抢占移动端音频会话导致视频被暂停，这里立刻把视频拉起来
+              tryPlay('after-audio-start');
             }).catch(function(){
               // 被拦截，等下一个触发（手势 / 桥）
             });
           } else {
             audioStarted = !audio.paused;
-            if(audioStarted){ tryStartVoice(); }
+            if(audioStarted){ tryPlay('after-audio-start'); }
           }
         }
 
@@ -535,6 +543,8 @@ Error generating stack: `+e.message+`
         });
         if(audio){
           audio.addEventListener('canplay', function(){ tryStartIntroAudio('audio-canplay'); }, {once:true});
+          // 音频每次真正出声，都确保视频还在播（移动端音频会抢占会话）
+          audio.addEventListener('playing', function(){ if(!done){ tryPlay('bgm-playing'); } });
         }
         setTimeout(function(){ tryStartIntroAudio('t800'); }, 800);
         setTimeout(function(){ tryStartIntroAudio('t2500'); }, 2500);
