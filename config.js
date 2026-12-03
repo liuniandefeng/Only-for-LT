@@ -128,6 +128,24 @@ endingWhisper: "to a good friend, and a good year.",
       { time: 10.5, overlayText: "新的一岁，\n愿你被温柔以待。", overlayTextEnglish: "may this new year treat you kindly." },
       { time: 14.5, overlayText: "生日快乐，\n朋友。", overlayTextEnglish: "happy birthday, friend.", enterHint: "轻触屏幕 · 进入我们的宇宙" },
     ],
+
+    // 开场视频里的「人声朗读」—— 并行于 BGM，互不干扰
+    // enabled: false 就完全不加载人声轨道（网站行为和以前一样）
+    // segments: 按数组顺序连续朗读，一段播完自动接下一段
+    //           time 只作备注（便于你对照文案顺序），不参与播放调度
+    //           音色：MiniMax 克隆音色 ltfriend2026（来自你上传的视频）
+    introVoice: {
+      enabled: true,
+      volume: 0.8,          // 人声相对音量，BGM 不影响
+      segments: [
+        { time: 0.0,  audio: "voices/intro-0.mp3", text: "在这片星空下，先祝你生日快乐。" },
+        { time: 1.5,  audio: "voices/intro-1.mp3", text: "认识不久，却已经想认真祝你生日快乐。" },
+        { time: 4.0,  audio: "voices/intro-2.mp3", text: "很高兴认识你。" },
+        { time: 7.0,  audio: "voices/intro-3.mp3", text: "穿过整个宇宙，赶在你生日之前，把祝福送到。" },
+        { time: 10.5, audio: "voices/intro-4.mp3", text: "新的一岁，愿你被温柔以待。" },
+        { time: 14.5, audio: "voices/intro-5.mp3", text: "生日快乐，朋友。" },
+      ],
+    },
   },
 
   // 开场视频之后的「四季轮换」星球场景（可单独配音乐、可显示/隐藏）

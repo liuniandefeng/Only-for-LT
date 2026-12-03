@@ -286,6 +286,87 @@ Error generating stack: `+e.message+`
         var tlIndex = -1;
         var swapping = false;
 
+        /* ========== 6.1 人声朗读轨道（并行于 BGM，互不干扰） ==========
+           核心：单独一条 <audio id="intro-voice"> 元素，按 video.currentTime
+           精确切到对应人声片段。跟 BGM / 视频各自独立，改任何一个都不影响另外两个。
+        */
+        var voiceCfg = null;
+        var voiceSegs = [];          // [{time, audio, text}] 按 time 升序
+        var voiceAudio = null;       // 共享的人声 audio 元素（iOS 避免开太多会话）
+        var voiceSegIndex = -1;     // 当前播放的人声段索引
+        var voiceVolume = 0.8;
+        if(cfg.introVoice && cfg.introVoice.enabled !== false &&
+           Array.isArray(cfg.introVoice.segments) && cfg.introVoice.segments.length){
+          voiceCfg = cfg.introVoice;
+          voiceVolume = (typeof voiceCfg.volume === 'number') ? voiceCfg.volume : 0.8;
+          voiceSegs = voiceCfg.segments.slice().filter(function(x){
+            return x && typeof x.time === 'number' && x.audio;
+          });
+          voiceSegs.sort(function(a,b){return a.time - b.time;});
+          // 建共享 audio（复用同一个元素切 src，避免 iOS 多会话）
+          try{
+            voiceAudio = document.createElement('audio');
+            voiceAudio.setAttribute('id','intro-voice');
+            voiceAudio.setAttribute('preload','auto');
+            voiceAudio.setAttribute('playsinline','');
+            voiceAudio.setAttribute('webkit-playsinline','');
+            voiceAudio.muted = false;
+            voiceAudio.volume = voiceVolume;
+            voiceAudio.style.cssText = 'position:absolute;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;pointer-events:none;';
+            document.body.appendChild(voiceAudio);
+          } catch(err){ voiceAudio = null; }
+        }
+
+        // 人声按顺序连续朗读：一段播完自动接下一段。
+        // 6 段总时长约 16.7s，与 17.7s 的开场视频基本等长，句子不会被时间点截断。
+        var voiceStarted = false;
+        var voiceRetryTimer = null;
+
+        function playVoiceSeg(i){
+          if(!voiceAudio || entered){return;}
+          if(i < 0 || i >= voiceSegs.length){return;}
+          voiceSegIndex = i;
+          var seg = voiceSegs[i];
+          try{ voiceAudio.src = seg.audio; }catch(err){}
+          try{ voiceAudio.load(); }catch(err){}
+          var p;
+          try{ p = voiceAudio.play(); }catch(err){ p = null; }
+          if(p && typeof p.catch === 'function'){
+            p.catch(function(){
+              // 被自动播放策略拦截：标记未启动，稍后重试
+              if(entered){return;}
+              voiceStarted = false;
+              if(voiceRetryTimer){return;}
+              voiceRetryTimer = setInterval(function(){
+                if(entered || voiceStarted){
+                  clearInterval(voiceRetryTimer); voiceRetryTimer = null; return;
+                }
+                tryStartVoice();
+              }, 1200);
+            });
+          }
+        }
+
+        // 启动人声（幂等）。BGM 能播说明音频已被放行，这时启动最稳。
+        function tryStartVoice(){
+          if(voiceStarted || entered || !voiceAudio || voiceSegs.length === 0){return;}
+          if(!voiceAudio.paused && voiceAudio.currentTime > 0){ voiceStarted = true; return; }
+          voiceStarted = true;
+          playVoiceSeg(voiceSegIndex < 0 ? 0 : voiceSegIndex);
+        }
+
+        if(voiceAudio){
+          voiceAudio.addEventListener('ended', function(){
+            if(entered){return;}
+            playVoiceSeg(voiceSegIndex + 1);
+          });
+          // 视频开始播放后尝试启动人声（muted 视频自动播是允许的）
+          video.addEventListener('playing', function(){ tryStartVoice(); }, {once:true});
+          setTimeout(function(){ tryStartVoice(); }, 1200);
+          setTimeout(function(){ tryStartVoice(); }, 2600);
+          setTimeout(function(){ tryStartVoice(); }, 5000);
+        }
+
         function applyText(item){
           if(!item){return;}
           if(item.overlayText !== undefined){
@@ -317,8 +398,10 @@ Error generating stack: `+e.message+`
         }
 
         function onTimeUpdate(){
-          if(!timeline){return;}
           var ct = video.currentTime;
+          // 人声由自身 ended 事件驱动顺序播放，这里不再按时间点切歌
+          // timeline 文案切换（不变）
+          if(!timeline){return;}
           var idx = -1;
           for(var i = 0; i < timeline.length; i++){
             if(timeline[i].time <= ct){idx = i;}else{break;}
@@ -404,11 +487,13 @@ Error generating stack: `+e.message+`
             p.then(function(){
               if(entered){ try{audio.pause();}catch(err){} return; }
               audioStarted = true;
+              tryStartVoice();   // BGM 已放行，顺带启动人声朗读
             }).catch(function(){
               // 被拦截，等下一个触发（手势 / 桥）
             });
           } else {
             audioStarted = !audio.paused;
+            if(audioStarted){ tryStartVoice(); }
           }
         }
 
@@ -459,10 +544,12 @@ Error generating stack: `+e.message+`
         if(isWeChat){
           function onWeixinBridgeReady(){
             tryStartIntroAudio('weixin-bridge');
+            tryStartVoice();
             try{
               if(typeof WeixinJSBridge !== 'undefined' && WeixinJSBridge.invoke){
                 WeixinJSBridge.invoke('getNetworkType', {}, function(){
                   tryStartIntroAudio('weixin-invoke');
+                  tryStartVoice();
                 });
               }
             } catch(err){}
@@ -518,6 +605,17 @@ Error generating stack: `+e.message+`
           }
           audioStarted = false;
           wantPlay = false;
+
+          // 彻底停掉人声朗读（策略同上：先静音再暂停，防 promise 竞态）
+          if(voiceAudio){
+            try{voiceAudio.muted = true;}catch(err){}
+            try{voiceAudio.volume = 0;}catch(err){}
+            try{voiceAudio.pause();}catch(err){}
+            try{voiceAudio.currentTime = 0;}catch(err){}
+            try{ if(voiceAudio.parentNode){ voiceAudio.parentNode.removeChild(voiceAudio); } }catch(err){}
+            voiceAudio = null;
+          }
+          voiceSegIndex = -1;
 
           // 进入主场景（主场景自己播放 config.music）
           var goMain = function(){
