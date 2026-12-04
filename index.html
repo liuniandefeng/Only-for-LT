@@ -63,13 +63,19 @@ Error generating stack: `+e.message+`
         v.defaultMuted = true;
         v.loop = true;
         v.autoplay = true;
-        v.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.85;background:#000 center/cover no-repeat';
+        v.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.85;background:#000';
         if(c.poster){
           v.setAttribute('poster', c.poster);
-          v.style.backgroundImage = 'url(' + c.poster + ')';
         }
         v.src = c.src;
         ov.appendChild(v);
+        // 封面单独一层（不挂在 video 的 CSS background 上，避免 iOS 把背景画在视频帧之上）
+        if(c.poster){
+          var pd = document.createElement('div');
+          pd.id = 'intro-poster';
+          pd.style.cssText = 'position:absolute;inset:0;background:#000 center/cover no-repeat;background-image:url(' + c.poster + ');z-index:0;pointer-events:none';
+          ov.appendChild(pd);
+        }
         document.body.appendChild(ov);
         try{ v.load(); }catch(e){}
         var p = v.play();
@@ -88,6 +94,8 @@ Error generating stack: `+e.message+`
     #intro-video-overlay .ivo-en{font-size:clamp(12px,2.4vw,16px);opacity:.7;letter-spacing:.08em;margin:0 0 36px;transition:opacity .5s ease,transform .5s ease}
     #intro-video-overlay .ivo-hint{font-size:clamp(13px,2.8vw,15px);opacity:.85;letter-spacing:.1em;animation:ivoPulse 1.8s ease-in-out infinite;transition:opacity .5s ease,transform .5s ease}
     #intro-video-overlay .ivo-swapping{opacity:0;transform:translateY(8px)}
+    #intro-video-overlay .ivo-play{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:3;width:76px;height:76px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:24px;color:#fff;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.45);cursor:pointer;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+    #intro-video-overlay .ivo-play:active{background:rgba(255,255,255,.28)}
     @keyframes ivoPulse{0%,100%{opacity:.35}50%{opacity:.9}}
     /* 四季轮换场景 */
     #seasons-scene{position:fixed;inset:0;z-index:99999;background:#04060c;overflow:hidden;opacity:0;transition:opacity .8s ease}
@@ -155,37 +163,46 @@ Error generating stack: `+e.message+`
         /* ========== 3. play() 多路触发 ========== */
         var videoPlaying = false;
         var posterHidden = false;
+        var startedOnce = false;
+        var posterEl = document.getElementById('intro-poster');
 
-        // 视频一旦真正开始走帧，立刻撤掉封面（poster 属性 + CSS backgroundImage），
-        // 避免移动端出现「封面显示了、但画面一直不动」的假象
+        // 视频一旦真正开始走帧，立刻撤掉封面（独立封面层 + poster 属性）
         function hidePoster(){
           if(posterHidden){return;}
           posterHidden = true;
+          try{ if(posterEl && posterEl.parentNode){ posterEl.parentNode.removeChild(posterEl); } }catch(err){}
+          posterEl = null;
           try{ video.removeAttribute('poster'); }catch(err){}
           try{ video.style.backgroundImage = ''; }catch(err){}
           try{ video.style.background = ''; }catch(err){}
         }
+        function markStarted(){
+          startedOnce = true;
+          hidePoster();
+          if(playBtn){ playBtn.style.visibility = 'hidden'; }
+          if(hint){ hint.textContent = cfg.enterHint || '轻触屏幕 · 进入'; }
+        }
 
         function tryPlay(tag){
           // 以实际状态为准，避免 videoPlaying 标记过期导致后续兜底全部失效
-          if(!video.paused){ videoPlaying = true; hidePoster(); return; }
+          if(!video.paused){ videoPlaying = true; markStarted(); return; }
           videoPlaying = false;
           var p;
           try{ p = video.play(); }catch(err){ p = null; }
           if(p && typeof p.then === 'function'){
-            p.then(function(){videoPlaying = true; hidePoster();}).catch(function(){
+            p.then(function(){videoPlaying = true; markStarted();}).catch(function(){
               // play() 被拒绝 — 等下一个时机
             });
           } else {
             videoPlaying = !video.paused;
-            if(videoPlaying){hidePoster();}
+            if(videoPlaying){markStarted();}
           }
         }
 
         // 事件触发
-        video.addEventListener('playing',  function(){videoPlaying = true; hidePoster();});
+        video.addEventListener('playing',  function(){videoPlaying = true; markStarted();});
         // timeupdate 比 playing 更可靠地表示「画面在走」，用它来撤封面
-        video.addEventListener('timeupdate', function(){ if(video.currentTime > 0){ hidePoster(); } });
+        video.addEventListener('timeupdate', function(){ if(video.currentTime > 0){ markStarted(); } });
         // 被意外暂停（浏览器策略 / DOM 变动 / 音频抢占会话）时自动恢复，直到用户点击进入
         video.addEventListener('pause', function(){
           videoPlaying = false;
@@ -209,19 +226,16 @@ Error generating stack: `+e.message+`
           if(video.paused){ tryPlay('guard'); }
         }, 1000);
         // 看门狗：6s 后若数据已就绪却仍未播，强制 reload 一次再 play（兜底极端 UA）
+        // 看门狗：6s 后若数据已就绪却仍未播，再拉一次（不要 load()，重载会把画面重置回封面）
         setTimeout(function(){
           if(done || !video.paused){return;}
-          if(video.readyState >= 3){
-            try{ video.load(); }catch(err){}
-            setTimeout(function(){ tryPlay('watchdog'); }, 200);
-          }
+          if(video.readyState >= 3){ tryPlay('watchdog'); }
         }, 6000);
 
         /* ========== 4. iPhone 微信：等 WeixinJSBridge ========== */
         if(isWeChat && isIOS){
           function onBridgeReady(){
             tryPlay('WeixinJSBridgeReady');
-            try{video.load();}catch(err){}
             setTimeout(function(){tryPlay('bridge+300');}, 300);
           }
           // 方式 1：直接已有
@@ -256,6 +270,21 @@ Error generating stack: `+e.message+`
         content.appendChild(t);
         content.appendChild(e);
         content.appendChild(hint);
+
+        // 自动播放被系统拦截时的兜底按钮（正常自动播放时不可见，不影响观感）
+        var playBtn = document.createElement('div');
+        playBtn.className = 'ivo-play';
+        playBtn.textContent = '▶';
+        playBtn.style.visibility = 'hidden';
+        playBtn.addEventListener('click', function(ev){ ev.stopPropagation(); tryPlay('tap-click'); });
+        playBtn.addEventListener('touchstart', function(ev){ ev.stopPropagation(); ev.preventDefault(); tryPlay('tap-touch'); }, {passive:false});
+        ov.appendChild(playBtn);
+        setTimeout(function(){
+          if(!done && !startedOnce && video.paused){
+            playBtn.style.visibility = 'visible';
+            if(hint){ hint.textContent = '轻触 ▶ 播放开场'; }
+          }
+        }, 1500);
         if(video.parentNode !== ov){ ov.appendChild(video); }
         ov.appendChild(scrim);
         ov.appendChild(content);
